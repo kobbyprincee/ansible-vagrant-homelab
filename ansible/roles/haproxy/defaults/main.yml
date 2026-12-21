@@ -1,0 +1,9 @@
+---
+haproxy_frontend_port: 80
+haproxy_backend_group: web
+haproxy_backend_port: 80
+haproxy_balance: roundrobin
+haproxy_https_enabled: true
+haproxy_https_port: 443
+haproxy_cert_name: lb
+haproxy_cert_dir: /etc/haproxy/certs

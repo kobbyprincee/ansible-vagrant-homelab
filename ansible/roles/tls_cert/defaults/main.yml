@@ -1,0 +1,15 @@
+---
+# Callers override these. tls_ca_dir and tls_ca_passphrase come from group_vars/all.
+tls_cert_name: "{{ inventory_hostname }}"
+tls_cert_dir: /etc/pki/lab
+tls_cert_owner: root
+tls_cert_group: root
+tls_cert_dir_mode: "0750"
+tls_cert_dns_names:
+  - "{{ inventory_hostname }}"
+tls_cert_ip_addresses:
+  - "{{ lab_ip }}"
+tls_cert_days: 365
+tls_cert_key_size: 3072
+tls_cert_force: false # true = re-issue even if the current cert is valid
+tls_cert_ca_days: 3650

@@ -1,0 +1,6 @@
+---
+collections:
+  - name: ansible.posix
+  - name: community.postgresql
+  - name: community.crypto
+    version: ">=2.22.0,<3.0.0"

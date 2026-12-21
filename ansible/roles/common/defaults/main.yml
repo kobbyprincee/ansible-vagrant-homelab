@@ -1,0 +1,11 @@
+---
+common_packages:
+  - vim-enhanced
+  - curl
+  - chrony
+  - firewalld
+common_services:
+  - chronyd
+  - firewalld
+# Set true if guests have broken IPv6 routing and dnf hangs
+common_dnf_force_ipv4: false

@@ -1,0 +1,130 @@
+---
+# ---------- Part 1: the CA (runs once, on the control node) ----------
+- name: Create the CA directory on the control node
+  ansible.builtin.file:
+    path: "{{ tls_ca_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate the CA private key, protected by a passphrase
+  community.crypto.openssl_privatekey:
+    path: "{{ tls_ca_dir }}/ca.key"
+    type: RSA
+    size: 4096
+    passphrase: "{{ tls_ca_passphrase }}"
+    cipher: auto
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Build the CA signing request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ tls_ca_dir }}/ca.key"
+    privatekey_passphrase: "{{ tls_ca_passphrase }}"
+    common_name: Homelab Root CA
+    basic_constraints:
+      - "CA:TRUE"
+    basic_constraints_critical: true
+    key_usage:
+      - keyCertSign
+      - cRLSign
+    key_usage_critical: true
+  register: tls_cert_ca_csr
+  changed_when: false
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Self-sign the CA certificate
+  community.crypto.x509_certificate:
+    path: "{{ tls_ca_dir }}/ca.crt"
+    csr_content: "{{ tls_cert_ca_csr.csr }}"
+    privatekey_path: "{{ tls_ca_dir }}/ca.key"
+    privatekey_passphrase: "{{ tls_ca_passphrase }}"
+    provider: selfsigned
+    selfsigned_not_after: "+{{ tls_cert_ca_days }}d"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+# ---------- Part 2: this host's certificate ----------
+- name: Install the Python cryptography library on the target
+  ansible.builtin.dnf:
+    name: python3-cryptography
+    state: present
+
+- name: Create the certificate directory
+  ansible.builtin.file:
+    path: "{{ tls_cert_dir }}"
+    state: directory
+    owner: "{{ tls_cert_owner }}"
+    group: "{{ tls_cert_group }}"
+    mode: "{{ tls_cert_dir_mode }}"
+
+- name: Generate the private key (it never leaves this host)
+  community.crypto.openssl_privatekey:
+    path: "{{ tls_cert_dir }}/{{ tls_cert_name }}.key"
+    type: RSA
+    size: "{{ tls_cert_key_size }}"
+    owner: "{{ tls_cert_owner }}"
+    group: "{{ tls_cert_group }}"
+    mode: "0600"
+  register: tls_cert_key_result
+
+- name: Build a signing request from that key
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ tls_cert_dir }}/{{ tls_cert_name }}.key"
+    common_name: "{{ tls_cert_name }}"
+    subject_alt_name: >-
+      {{ (tls_cert_dns_names | map('regex_replace', '^', 'DNS:') | list)
+       + (tls_cert_ip_addresses | map('regex_replace', '^', 'IP:') | list) }}
+    basic_constraints:
+      - "CA:FALSE"
+    basic_constraints_critical: true
+    key_usage:
+      - digitalSignature
+      - keyEncipherment
+    key_usage_critical: true
+    extended_key_usage:
+      - serverAuth
+  register: tls_cert_csr
+  changed_when: false
+
+- name: Read the existing certificate, if there is one
+  ansible.builtin.slurp:
+    src: "{{ tls_cert_dir }}/{{ tls_cert_name }}.crt"
+  register: tls_cert_existing
+  failed_when: false
+
+- name: Sign the request with the lab CA (runs on the control node)
+  community.crypto.x509_certificate_pipe:
+    content: >-
+      {{ (tls_cert_existing.content | b64decode)
+         if (tls_cert_existing.content is defined and not (tls_cert_force | bool))
+         else omit }}
+    csr_content: "{{ tls_cert_csr.csr }}"
+    provider: ownca
+    ownca_path: "{{ tls_ca_dir }}/ca.crt"
+    ownca_privatekey_path: "{{ tls_ca_dir }}/ca.key"
+    ownca_privatekey_passphrase: "{{ tls_ca_passphrase }}"
+    ownca_not_after: "+{{ tls_cert_days }}d"
+  register: tls_cert_signed
+  delegate_to: localhost
+  become: false
+
+- name: Install the signed certificate
+  ansible.builtin.copy:
+    content: "{{ tls_cert_signed.certificate }}"
+    dest: "{{ tls_cert_dir }}/{{ tls_cert_name }}.crt"
+    owner: "{{ tls_cert_owner }}"
+    group: "{{ tls_cert_group }}"
+    mode: "0644"
+  register: tls_cert_file_result
+
+- name: Record whether the key or certificate changed
+  ansible.builtin.set_fact:
+    tls_cert_changed: "{{ tls_cert_key_result is changed or tls_cert_file_result is changed }}"

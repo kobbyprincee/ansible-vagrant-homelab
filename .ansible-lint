@@ -1,0 +1,22 @@
+---
+# The strictness level to enforce. Ladder, from loosest to strictest:
+# min < basic < moderate < safety < shared < production
+profile: production
+
+# Things that are not Ansible content, or must not be linted.
+exclude_paths:
+  - .cache/
+  - .ansible/
+  - .git/
+  - .github/
+  - .venv/
+  - .vagrant/
+  - pki/
+  - etcd-backups/
+  # Encrypted files cannot be parsed without the vault password,
+  # and CI deliberately never has it.
+  - ansible/group_vars/all/vault.yml
+  - ansible/group_vars/database/vault.yml
+
+# Resolve collections from what is already installed (CI installs them explicitly)
+offline: true

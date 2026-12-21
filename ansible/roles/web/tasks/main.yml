@@ -1,0 +1,31 @@
+---
+- name: Install nginx
+  ansible.builtin.dnf:
+    name: "{{ web_package }}"
+    state: present
+
+- name: Hide the nginx version in responses
+  ansible.builtin.template:
+    src: hardening.conf.j2
+    dest: /etc/nginx/conf.d/hardening.conf
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Deploy the node-identifying page
+  ansible.builtin.template:
+    src: index.html.j2
+    dest: "{{ web_document_root }}/index.html"
+    mode: "0644"
+
+- name: Start and enable nginx
+  ansible.builtin.service:
+    name: "{{ web_service }}"
+    state: started
+    enabled: true
+
+- name: Open HTTP in firewalld
+  ansible.posix.firewalld:
+    service: "{{ web_firewalld_service }}"
+    permanent: true
+    immediate: true
+    state: enabled

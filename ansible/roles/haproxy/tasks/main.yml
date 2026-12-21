@@ -1,0 +1,49 @@
+---
+- name: Install haproxy
+  ansible.builtin.dnf:
+    name: haproxy
+    state: present
+
+- name: Issue the HAProxy TLS certificate
+  ansible.builtin.include_role:
+    name: tls_cert
+  vars:
+    tls_cert_name: "{{ haproxy_cert_name }}"
+    tls_cert_dir: "{{ haproxy_cert_dir }}"
+  when: haproxy_https_enabled | bool
+
+- name: Restart haproxy if its certificate or key changed
+  ansible.builtin.debug:
+    msg: The HAProxy certificate or key changed
+  changed_when: tls_cert_changed | default(false) | bool
+  notify: Restart haproxy
+  when: haproxy_https_enabled | bool
+
+- name: Let HAProxy find the key next to the certificate
+  ansible.builtin.file:
+    src: "{{ haproxy_cert_dir }}/{{ haproxy_cert_name }}.key"
+    dest: "{{ haproxy_cert_dir }}/{{ haproxy_cert_name }}.crt.key"
+    state: link
+  when: haproxy_https_enabled | bool
+
+- name: Configure haproxy
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    mode: "0644"
+    validate: haproxy -c -f %s
+  notify: Restart haproxy
+
+- name: Start and enable haproxy
+  ansible.builtin.service:
+    name: haproxy
+    state: started
+    enabled: true
+
+- name: Open the frontend ports in firewalld
+  ansible.posix.firewalld:
+    port: "{{ item }}/tcp"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ [haproxy_frontend_port] + ([haproxy_https_port] if haproxy_https_enabled | bool else []) }}"

@@ -1,0 +1,29 @@
+---
+- name: Force dnf to use IPv4
+  ansible.builtin.lineinfile:
+    path: /etc/dnf/dnf.conf
+    insertafter: "^\\[main\\]"
+    regexp: "^ip_resolve="
+    line: ip_resolve=4
+  when: common_dnf_force_ipv4 | bool
+
+- name: Install base packages
+  ansible.builtin.dnf:
+    name: "{{ common_packages }}"
+    state: present
+
+- name: Enable and start base services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: "{{ common_services }}"
+
+- name: Make the lab hostnames resolvable
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED LAB HOSTS"
+    block: |
+      {% for h in groups['all'] %}
+      {{ hostvars[h].lab_ip }} {{ h }}
+      {% endfor %}

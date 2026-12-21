@@ -1,0 +1,9 @@
+# Managed by Ansible. Manual edits will be overwritten.
+{% set remote = 'hostssl' if postgresql_require_tls | bool else 'host' %}
+local   all   postgres                      peer
+local   all   all                           peer
+host    all   all   127.0.0.1/32            scram-sha-256
+host    all   all   ::1/128                 scram-sha-256
+{% for h in groups[postgresql_allowed_group] %}
+{{ remote }}   {{ postgresql_db_name }}   {{ postgresql_db_user }}   {{ hostvars[h].lab_ip }}/32   scram-sha-256
+{% endfor %}

@@ -1,0 +1,11 @@
+---
+postgresql_stream: "16"
+postgresql_port: 5432
+postgresql_db_name: appdb
+postgresql_db_user: appuser
+postgresql_allowed_group: web
+postgresql_tls_enabled: true
+postgresql_require_tls: true # false = hba uses "host" (TLS allowed, not required)
+postgresql_cert_name: db
+postgresql_tls_dir: /var/lib/pgsql/tls
+# postgresql_db_password has no default on purpose: it must come from the vault

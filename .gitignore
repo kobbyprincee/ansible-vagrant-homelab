@@ -1,0 +1,20 @@
+# --- Secrets and generated trust material: never commit ---
+.vault_pass
+/pki/
+ansible/group_vars/*/vault.yml
+*.key
+*.pem
+
+# --- Vagrant state and the 385 MB base box ---
+.vagrant/
+*.box
+*.CHECKSUM
+
+# --- Unrelated artifacts that live next to this project locally ---
+etcd-backups/
+
+# --- Tooling caches ---
+.venv/
+.ansible/
+.cache/
+__pycache__/

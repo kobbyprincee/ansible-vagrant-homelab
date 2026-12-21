@@ -1,0 +1,106 @@
+---
+- name: Refuse to run without a database password
+  ansible.builtin.assert:
+    that:
+      - postgresql_db_password is defined
+      - postgresql_db_password | length >= 12
+    fail_msg: "postgresql_db_password must come from the vault and be at least 12 characters"
+  no_log: true
+
+- name: Install PostgreSQL server and helper packages
+  ansible.builtin.dnf:
+    name:
+      - "@postgresql:{{ postgresql_stream }}/server"
+      - python3-psycopg2
+      - acl
+    state: present
+
+- name: Initialise the database cluster
+  ansible.builtin.command: postgresql-setup --initdb
+  args:
+    creates: /var/lib/pgsql/data/PG_VERSION
+
+- name: Issue the PostgreSQL TLS certificate
+  ansible.builtin.include_role:
+    name: tls_cert
+  vars:
+    tls_cert_name: "{{ postgresql_cert_name }}"
+    tls_cert_dir: "{{ postgresql_tls_dir }}"
+    tls_cert_owner: postgres
+    tls_cert_group: postgres
+    tls_cert_dir_mode: "0700"
+  when: postgresql_tls_enabled | bool
+
+- name: Reload PostgreSQL if its certificate or key changed
+  ansible.builtin.debug:
+    msg: The PostgreSQL certificate or key changed
+  changed_when: tls_cert_changed | default(false) | bool
+  notify: Reload postgresql
+  when: postgresql_tls_enabled | bool
+
+- name: Listen on localhost and the lab network only
+  ansible.builtin.lineinfile:
+    path: /var/lib/pgsql/data/postgresql.conf
+    regexp: "^#?listen_addresses"
+    line: "listen_addresses = 'localhost,{{ lab_ip }}'"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Restart postgresql
+
+- name: Enable TLS in postgresql.conf
+  ansible.builtin.lineinfile:
+    path: /var/lib/pgsql/data/postgresql.conf
+    regexp: "^#?{{ item.key }}\\s*="
+    line: "{{ item.key }} = {{ item.value }}"
+  loop:
+    - { key: ssl, value: "on" }
+    - { key: ssl_cert_file, value: "'{{ postgresql_tls_dir }}/{{ postgresql_cert_name }}.crt'" }
+    - { key: ssl_key_file, value: "'{{ postgresql_tls_dir }}/{{ postgresql_cert_name }}.key'" }
+    - { key: ssl_min_protocol_version, value: "'TLSv1.2'" }
+  when: postgresql_tls_enabled | bool
+  notify: Reload postgresql
+
+- name: Deploy pg_hba.conf
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: /var/lib/pgsql/data/pg_hba.conf
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Reload postgresql
+
+- name: Start and enable PostgreSQL
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Apply pending restarts and reloads before creating objects
+  ansible.builtin.meta: flush_handlers
+
+- name: Create the application user
+  community.postgresql.postgresql_user:
+    name: "{{ postgresql_db_user }}"
+    password: "{{ postgresql_db_password }}"
+    encrypted: true
+  become: true
+  become_user: postgres
+  no_log: true
+
+- name: Create the application database owned by that user
+  community.postgresql.postgresql_db:
+    name: "{{ postgresql_db_name }}"
+    owner: "{{ postgresql_db_user }}"
+  become: true
+  become_user: postgres
+
+- name: Allow PostgreSQL only from the allowed group's addresses
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule family="ipv4" source address="{{ hostvars[item].lab_ip }}"
+      port port="{{ postgresql_port }}" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ groups[postgresql_allowed_group] }}"

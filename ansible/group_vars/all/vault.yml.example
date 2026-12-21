@@ -1,0 +1,7 @@
+---
+# Copy this file to vault.yml, replace the value, then encrypt it:
+#   cp ansible/group_vars/all/vault.yml.example ansible/group_vars/all/vault.yml
+#   ansible-vault encrypt ansible/group_vars/all/vault.yml
+# This passphrase protects the lab CA private key.
+# Generate a value with:  openssl rand -base64 32 | tr -d '=+/'
+vault_tls_ca_passphrase: "CHANGE_ME"

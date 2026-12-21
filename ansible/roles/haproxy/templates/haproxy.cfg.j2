@@ -1,0 +1,32 @@
+global
+    log /dev/log local0
+    maxconn 2000
+    ssl-default-bind-options ssl-min-ver TLSv1.2
+
+defaults
+    mode http
+    option forwardfor
+    timeout connect 5s
+    timeout client  30s
+    timeout server  30s
+
+frontend http_in
+    bind *:{{ haproxy_frontend_port }}
+{% if haproxy_https_enabled | bool %}
+    http-request redirect scheme https code 301
+{% else %}
+    default_backend app
+{% endif %}
+{% if haproxy_https_enabled | bool %}
+
+frontend https_in
+    bind *:{{ haproxy_https_port }} ssl crt {{ haproxy_cert_dir }}/{{ haproxy_cert_name }}.crt
+    http-request set-header X-Forwarded-Proto https
+    default_backend app
+{% endif %}
+
+backend app
+    balance {{ haproxy_balance }}
+{% for h in groups[haproxy_backend_group] %}
+    server {{ h }} {{ hostvars[h].lab_ip | default(hostvars[h].ansible_host) }}:{{ haproxy_backend_port }} check
+{% endfor %}
