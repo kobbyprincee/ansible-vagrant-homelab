@@ -1,15 +1,16 @@
 # Ansible + Vagrant Homelab: a load-balanced web tier with a TLS-secured database
 
-[![lint](https://github.com/kobbyprincee/ansible-vagrant-homelab/actions/workflows/lint.yml/badge.svg)](https://github.com/kobbyprincee/ansible-vagrant-lb-web.git/actions/workflows/lint.yml)
+[![lint](https://github.com/kobbyprincee/ansible-vagrant-homelab/actions/workflows/lint.yml/badge.svg)](https://github.com/kobbyprincee/ansible-vagrant-homelab/actions/workflows/lint.yml)
 
-A four-node environment that runs on one laptop and is built entirely as code.
+A five-node environment that runs on one laptop and is built entirely as code.
 Vagrant creates the virtual machines on KVM/libvirt, and Ansible configures them
-into a load-balanced web tier in front of a PostgreSQL database. Every link in
-the chain is encrypted and every secret is kept out of the repository.
+into a load-balanced web tier in front of a PostgreSQL database, with Prometheus
+monitoring every node. Client and database connections are encrypted with TLS, and
+every secret is kept out of the repository.
 
 > **Status:** a learning lab, not a production system. It exists to practise
-> infrastructure as code, configuration management, secrets handling and TLS on
-> RHEL-family Linux (Rocky Linux).
+> infrastructure as code, configuration management, secrets handling, TLS and
+> monitoring on RHEL-family Linux (Rocky Linux).
 
 ## Architecture
 
@@ -21,11 +22,13 @@ flowchart LR
     web1["web1<br/>nginx"]
     web2["web2<br/>nginx"]
     db[("db<br/>PostgreSQL 16<br/>hostssl only")]
+    mon["mon<br/>Prometheus"]
   end
   lb -->|HTTP, round robin| web1
   lb -->|HTTP, round robin| web2
   web1 -->|TLS verify-full| db
   web2 -->|TLS verify-full| db
+  mon -.->|"scrapes node_exporter :9100"| lb & web1 & web2 & db
 ```
 
 | Node | IP | Role |
@@ -33,32 +36,39 @@ flowchart LR
 | `lb` | 192.168.60.10 | HAProxy: HTTPS termination, HTTP to HTTPS redirect, round-robin balancing with health checks |
 | `web1`, `web2` | 192.168.60.11, .12 | nginx serving a page that identifies the node |
 | `db` | 192.168.60.13 | PostgreSQL, reachable only from the web nodes, only over TLS |
+| `mon` | 192.168.60.14 | Prometheus server (UI on port 9090) with alert rules; scrapes node_exporter on every node, itself included |
+
+`node_exporter` runs on all five nodes, listens on each node's lab address only, and
+accepts connections only from `mon`.
 
 ## What this demonstrates
 
 | Area | How it is shown here |
 |---|---|
 | Infrastructure as code | A multi-machine `Vagrantfile` generates VMs, networking and the Ansible inventory from one data structure |
-| Configuration management | Five Ansible roles (`common`, `web`, `haproxy`, `postgresql`, `tls_cert`) with documented defaults; the play in `site.yml` reads as a table of contents |
+| Configuration management | Seven Ansible roles (`common`, `web`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`) with documented defaults; the play in `site.yml` reads as a table of contents |
 | Idempotency | Re-running the playbook is safe; handlers restart or reload services only when their configuration actually changed |
 | Secrets management | Ansible Vault for the database password and CA passphrase; `no_log` on tasks that touch them; no real secrets in the repository |
 | PKI and TLS | A private CA is generated on the control node; each server creates its own private key and sends only a signing request, so keys never travel; certificates can be renewed without touching anything else |
 | Defence in depth | `listen_addresses` limited to the lab network, one firewalld rich rule per allowed client, and `pg_hba.conf` entries scoped to one user, one database and `hostssl` |
+| Observability | Prometheus scrapes every node through node_exporter; alert rules cover availability, services, CPU, memory and disk; configuration is validated with `promtool` before deployment; release downloads are pinned and checksum-verified |
 | Quality gates | `ansible-lint` at the strictest (`production`) profile and a secret scanner run on every push and pull request |
 | RHEL-family tooling | Rocky Linux guests, `dnf` module streams, firewalld, systemd |
 
 ## Security design
 
 - **No secrets in git.** `vault.yml` files are git-ignored; only `vault.yml.example` templates are committed. The CA private key and vault password stay on the control machine.
-- **TLS everywhere on the path that matters.** Browser to HAProxy uses TLS 1.2 or newer. Web nodes verify the database certificate (`sslmode=verify-full`). Plaintext database connections are rejected by `hostssl`.
-- **Least privilege.** The load balancer cannot reach the database port at all. Only the web nodes can.
-- **Fail loudly.** The PostgreSQL role refuses to run without a vault-supplied password of at least 12 characters.
+- **TLS on the paths that matter.** Browser to HAProxy uses TLS 1.2 or newer. Web nodes verify the database certificate (`sslmode=verify-full`). Plaintext database connections are rejected by `hostssl`. The HAProxy-to-nginx hop and the metrics endpoints are plain HTTP inside the private lab network (see the roadmap).
+- **Least privilege.** The load balancer cannot reach the database port at all. Only the web nodes can. Only the monitoring node can read the exporter ports.
+- **Monitoring is not exposed.** Exporters and the Prometheus UI listen on lab addresses only, and the Prometheus UI has no authentication, which is acceptable only because the network is private.
+- **Pinned, verified downloads.** Prometheus and node_exporter are installed from pinned releases whose sha256 is checked before unpacking.
+- **Fail loudly.** The PostgreSQL role refuses to run without a vault-supplied password of at least 12 characters, and Prometheus configuration and rules are checked with `promtool` before they are installed.
 
 ## Repository layout
 
 ```
 .
-├── Vagrantfile                  # four VMs + Ansible provisioner wiring
+├── Vagrantfile                  # five VMs + Ansible provisioner wiring
 ├── ansible.cfg                  # project defaults (inventory, vault file, roles path)
 ├── .ansible-lint                # linter configuration (profile: production)
 ├── requirements-dev.txt         # pinned linter version
@@ -71,15 +81,20 @@ flowchart LR
 │       ├── web/                 # nginx
 │       ├── haproxy/             # load balancer and HTTPS
 │       ├── postgresql/          # database, access control, TLS
-│       └── tls_cert/            # issues certificates from the lab CA
+│       ├── tls_cert/            # issues certificates from the lab CA
+│       ├── node_exporter/       # host metrics agent on every node
+│       └── prometheus/          # monitoring server, scrape config, alert rules
 ├── scripts/public-audit.sh      # checks the repo is safe to publish
-└── .github/workflows/lint.yml   # CI: ansible-lint and secret scanning
+└── .github/
+    ├── workflows/lint.yml       # CI: ansible-lint and secret scanning
+    └── dependabot.yml           # weekly updates for actions and the pinned linter
 ```
 
 ## Quick start
 
 **Prerequisites:** a Linux host with KVM and libvirt (developed on Rocky Linux 10),
-Vagrant 2.4 with the `vagrant-libvirt` plugin, and `ansible-core` 2.16.
+Vagrant 2.4 with the `vagrant-libvirt` plugin, and `ansible-core` 2.16 or newer
+(tested with 2.16 and 2.21).
 
 ```bash
 git clone https://github.com/kobbyprincee/ansible-vagrant-homelab.git
@@ -116,9 +131,16 @@ vagrant ssh web1 -c "sudo dnf install -y postgresql >/dev/null 2>&1; \
   PGPASSWORD='$PW' psql 'host=db dbname=appdb user=appuser sslmode=verify-full sslrootcert=/etc/pki/ca-trust/source/anchors/homelab-ca.crt' \
   -c 'select ssl, version from pg_stat_ssl where pid = pg_backend_pid();'"
 
+# Prometheus sees every node: expect lb, web1, web2, db and mon, each with value 1
+curl -sG http://192.168.60.14:9090/api/v1/query --data-urlencode 'query=up{job="node"}' \
+  | python3 -c 'import sys,json; [print(r["metric"]["host"], r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]]'
+
 # Re-running changes nothing
 vagrant provision
 ```
+
+The Prometheus UI is at `http://192.168.60.14:9090` from the host machine
+(Status, Targets shows every node; Alerts shows the five rules).
 
 ## Continuous integration
 
@@ -139,17 +161,19 @@ Problems met while building this, and what fixed them:
 | HAProxy rejects its config: `No Private Key found in ...crt.key` | HAProxy looks for the key at `<cert file>.key`. A symlink next to the certificate fixes it, and config validation (`validate:`) stopped the bad config from reaching the running service |
 | `verify-full` failed when connecting to the database by IP | Connecting by DNS name works with any client version, so the `common` role maintains `/etc/hosts` entries for every node |
 | Roles that silently did nothing | Scaffolded files were left as placeholders. `ansible-lint` in CI now guards against this class of mistake |
+| Prometheus scraped only one node; the others were missing from its config | Provisioning ran while the other VMs were powered off, so Vagrant left them out of the generated inventory. Start every VM (`vagrant up`), then re-run `vagrant provision` |
 
 ## Roadmap
 
 - Role tests with Molecule
 - Scheduled `pg_dump` backups with a tested restore
 - Re-encrypt the HAProxy-to-nginx hop
-- Monitoring with Prometheus and node_exporter
+- Alertmanager notifications and Grafana dashboards
+- HAProxy and PostgreSQL exporters
 
 ## About
 
 Built by William Kwabena Akoto as hands-on practice with DevOps tooling on RHEL-family Linux.
-Contact: [LinkedIn](https://www.linkedin.com/in/william-kwabena-akoto-07ab68218/) · [Email](akotowilliam92@gmail.com)
+Contact: [LinkedIn](https://www.linkedin.com/in/william-kwabena-akoto-07ab68218/) · [Email](mailto:akotowilliam92@gmail.com)
 
 Released under the [MIT License](LICENSE).

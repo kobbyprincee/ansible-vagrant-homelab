@@ -1,0 +1,19 @@
+---
+# Pinned release and its official sha256 (from the release's sha256sums.txt).
+node_exporter_version: "1.13.1"
+node_exporter_sha256: "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+node_exporter_download_base: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}"
+node_exporter_download_url: "{{ node_exporter_download_base }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+
+node_exporter_user: node_exporter
+node_exporter_group: node_exporter
+
+# Listen on the lab address only, never on every interface.
+node_exporter_listen_address: "{{ lab_ip }}"
+node_exporter_port: "{{ monitoring_node_exporter_port | default(9100) }}"
+
+# Only hosts in this inventory group may connect to the exporter port.
+node_exporter_allowed_group: monitoring
+
+# systemd units whose state is exported (the regex is anchored automatically).
+node_exporter_systemd_units: "(nginx|haproxy|postgresql|chronyd|firewalld)[.]service"

@@ -4,3 +4,6 @@ common_dnf_force_ipv4: true
 # --- TLS ---
 tls_ca_dir: "{{ playbook_dir }}/../pki/ca"
 tls_ca_passphrase: "{{ vault_tls_ca_passphrase }}"
+
+# --- Monitoring ---
+monitoring_node_exporter_port: 9100

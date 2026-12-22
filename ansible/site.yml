@@ -27,6 +27,20 @@
     - role: postgresql
       tags: [postgresql]
 
+- name: Metrics exporter on every node
+  hosts: all
+  become: true
+  roles:
+    - role: node_exporter
+      tags: [node_exporter]
+
+- name: Monitoring server
+  hosts: monitoring
+  become: true
+  roles:
+    - role: prometheus
+      tags: [prometheus]
+
 - name: Trust the lab CA on every node
   hosts: all
   become: true

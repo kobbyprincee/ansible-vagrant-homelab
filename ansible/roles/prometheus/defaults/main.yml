@@ -1,0 +1,28 @@
+---
+# Pinned release and its official sha256 (from the release's sha256sums.txt).
+prometheus_version: "3.16.0"
+prometheus_sha256: "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34"
+prometheus_download_base: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}"
+prometheus_download_url: "{{ prometheus_download_base }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+
+prometheus_user: prometheus
+prometheus_group: prometheus
+
+# The web UI and API listen on the lab address only.
+prometheus_listen_address: "{{ lab_ip }}"
+prometheus_port: 9090
+# Networks allowed to reach the UI (the laptop reaches the lab through the host bridge).
+prometheus_allowed_cidrs:
+  - 192.168.60.0/24
+
+prometheus_scrape_interval: 15s
+prometheus_retention_time: 7d
+prometheus_retention_size: 2GB
+
+# Inventory groups whose hosts run node_exporter, and the port it listens on.
+prometheus_scrape_groups:
+  - loadbalancer
+  - web
+  - database
+  - monitoring
+prometheus_node_exporter_port: "{{ monitoring_node_exporter_port | default(9100) }}"

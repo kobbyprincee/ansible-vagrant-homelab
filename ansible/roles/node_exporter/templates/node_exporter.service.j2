@@ -1,0 +1,23 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=Prometheus node_exporter
+Documentation=https://github.com/prometheus/node_exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User={{ node_exporter_user }}
+Group={{ node_exporter_group }}
+Type=simple
+ExecStart=/usr/local/bin/node_exporter \
+  --web.listen-address={{ node_exporter_listen_address }}:{{ node_exporter_port }} \
+  --collector.systemd \
+  "--collector.systemd.unit-include={{ node_exporter_systemd_units }}"
+Restart=on-failure
+RestartSec=5
+# No mount-namespace sandboxing (ProtectSystem, PrivateTmp) on purpose:
+# it would change what the filesystem collector sees and skew disk metrics.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

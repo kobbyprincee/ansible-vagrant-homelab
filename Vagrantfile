@@ -3,6 +3,7 @@ NODES = {
   "web1" => { ip: "192.168.60.11", mem: 1024 },
   "web2" => { ip: "192.168.60.12", mem: 1024 },
   "db"   => { ip: "192.168.60.13", mem: 1536 },
+  "mon"  => { ip: "192.168.60.14", mem: 1536 },
 }
 
 Vagrant.configure("2") do |config|
@@ -30,6 +31,7 @@ Vagrant.configure("2") do |config|
             "loadbalancer" => ["lb"],
             "web"          => ["web1", "web2"],
             "database"     => ["db"],
+	    "monitoring"   => ["mon"],
           }
           a.vault_password_file = ".vault_pass"
           a.host_vars = NODES.transform_values { |c| { "lab_ip" => c[:ip] } }
