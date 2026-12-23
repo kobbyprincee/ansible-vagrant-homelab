@@ -15,5 +15,12 @@ node_exporter_port: "{{ monitoring_node_exporter_port | default(9100) }}"
 # Only hosts in this inventory group may connect to the exporter port.
 node_exporter_allowed_group: monitoring
 
+# Directory for the textfile collector: other jobs (for example the database backups)
+# drop *.prom files here and node_exporter exposes them as metrics. Hosts whose jobs
+# write there can change the owner in group_vars (the database host uses postgres).
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile
+node_exporter_textfile_owner: root
+node_exporter_textfile_group: "{{ node_exporter_group }}"
+
 # systemd units whose state is exported (the regex is anchored automatically).
 node_exporter_systemd_units: "(nginx|haproxy|postgresql|chronyd|firewalld)[.]service"

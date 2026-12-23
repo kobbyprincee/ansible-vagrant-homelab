@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Managed by Ansible. Manual edits will be overwritten.
+#
+# pg-restore-test: prove that the newest backup can really be restored.
+# It restores the dump into a scratch database, checks the result, drops the
+# scratch database again and publishes the outcome as metrics. The live
+# database is never touched.
+#
+# Configuration comes from the environment (set in pg-restore-test.service):
+#   PGBACKUP_DB              database that is backed up
+#   PGBACKUP_DIR            directory that holds the backup sets
+#   PGBACKUP_STATE_DIR       directory for this script's own state
+#   PGBACKUP_TEXTFILE_DIR    node_exporter textfile directory (empty disables metrics)
+#   PGBACKUP_REQUIRED_TABLES space-separated tables that must exist after the restore
+set -Eeuo pipefail
+umask 077
+
+: "${PGBACKUP_DB:?PGBACKUP_DB is not set}"
+: "${PGBACKUP_DIR:?PGBACKUP_DIR is not set}"
+: "${PGBACKUP_STATE_DIR:?PGBACKUP_STATE_DIR is not set}"
+TEXTFILE_DIR="${PGBACKUP_TEXTFILE_DIR:-}"
+REQUIRED_TABLES="${PGBACKUP_REQUIRED_TABLES:-backup_canary}"
+
+# Names end up in SQL and shell commands, so only plain identifiers are accepted.
+ident='^[a-z_][a-z0-9_]*$'
+[[ "$PGBACKUP_DB" =~ $ident ]] || { echo "pg-restore-test: unsafe database name" >&2; exit 64; }
+SCRATCH="${PGBACKUP_DB}_restore_test"
+
+exec 9>"${PGBACKUP_DIR}/.lock"
+flock -n 9 || { echo "pg-restore-test: another backup or restore test is running" >&2; exit 75; }
+
+START="$(date +%s)"
+SUCCESS=0
+AGE=0
+TABLES=0
+STATE_FILE="${PGBACKUP_STATE_DIR}/last_restore_success"
+
+step() { echo "pg-restore-test: $*"; }
+fail() { echo "pg-restore-test: CHECK FAILED: $*" >&2; exit 1; }
+
+write_metrics() {
+  { [ -n "$TEXTFILE_DIR" ] && [ -d "$TEXTFILE_DIR" ]; } || return 0
+  local last_ok=0 tmp
+  [ -r "$STATE_FILE" ] && last_ok="$(cat "$STATE_FILE")"
+  tmp="$(mktemp "${TEXTFILE_DIR}/.pg_restore_test.XXXXXX")"
+  cat >"$tmp" <<METRICS
+# HELP pg_restore_test_last_attempt_success 1 if the most recent restore test passed, 0 if it failed.
+# TYPE pg_restore_test_last_attempt_success gauge
+pg_restore_test_last_attempt_success ${SUCCESS}
+# HELP pg_restore_test_last_attempt_timestamp_seconds Unix time of the most recent restore test.
+# TYPE pg_restore_test_last_attempt_timestamp_seconds gauge
+pg_restore_test_last_attempt_timestamp_seconds ${START}
+# HELP pg_restore_test_last_success_timestamp_seconds Unix time of the last passing restore test.
+# TYPE pg_restore_test_last_success_timestamp_seconds gauge
+pg_restore_test_last_success_timestamp_seconds ${last_ok}
+# HELP pg_restore_test_duration_seconds Duration of the most recent restore test.
+# TYPE pg_restore_test_duration_seconds gauge
+pg_restore_test_duration_seconds $(( $(date +%s) - START ))
+# HELP pg_restore_test_backup_age_seconds Age of the backup set that was tested.
+# TYPE pg_restore_test_backup_age_seconds gauge
+pg_restore_test_backup_age_seconds ${AGE}
+# HELP pg_restore_test_restored_tables Number of tables found in the restored copy.
+# TYPE pg_restore_test_restored_tables gauge
+pg_restore_test_restored_tables ${TABLES}
+METRICS
+  chmod 0644 "$tmp"
+  mv "$tmp" "${TEXTFILE_DIR}/pg_restore_test.prom"
+}
+
+cleanup() {
+  local rc=$?
+  # Only ever drop the scratch database, never anything else.
+  case "$SCRATCH" in *_restore_test) dropdb --if-exists "$SCRATCH" >/dev/null 2>&1 || true ;; esac
+  if [ "$rc" -eq 0 ]; then
+    SUCCESS=1
+    printf '%s\n' "$(date +%s)" >"${STATE_FILE}.tmp" && mv "${STATE_FILE}.tmp" "$STATE_FILE"
+    step "PASSED"
+  else
+    echo "pg-restore-test: FAILED with exit code ${rc}" >&2
+  fi
+  write_metrics || echo "pg-restore-test: could not write metrics" >&2
+  exit "$rc"
+}
+trap cleanup EXIT
+
+# 1. Pick the newest COMPLETE backup set (its .sha256 marker is written last).
+marker="$(find "$PGBACKUP_DIR" -maxdepth 1 -name "${PGBACKUP_DB}-*.dump.sha256" -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2- || true)"
+[ -n "$marker" ] || fail "no complete backup set in ${PGBACKUP_DIR}"
+stem="${marker%.dump.sha256}"
+AGE=$(( START - $(stat -c %Y "$marker") ))
+step "testing $(basename "$stem") (age ${AGE}s)"
+for f in "${stem}.dump" "${stem}.globals.sql" "${stem}.canary"; do
+  [ -s "$f" ] || fail "missing or empty file: $(basename "$f")"
+done
+
+# 2. The files must still match the checksums recorded at backup time.
+step "verifying checksums"
+( cd "$PGBACKUP_DIR" && sha256sum --check --quiet "$(basename "$marker")" ) || fail "checksum mismatch: the backup was modified or corrupted"
+
+# 3. Restore into a scratch database (a leftover from a killed run is removed first).
+step "restoring into scratch database ${SCRATCH}"
+PGOPTIONS="-c client_min_messages=warning" dropdb --if-exists "$SCRATCH"
+createdb "$SCRATCH"
+pg_restore --exit-on-error --no-owner --no-privileges --dbname "$SCRATCH" "${stem}.dump" || fail "pg_restore reported errors"
+
+# 4. Checks on the restored copy.
+token="$(cat "${stem}.canary")"
+[[ "$token" =~ ^[0-9TZ]+-[0-9a-f]+$ ]] || fail "canary file has an unexpected format"
+found="$(psql --no-psqlrc -Atq --dbname "$SCRATCH" -c "SELECT count(*) FROM backup_canary WHERE token = '${token}'")"
+[ "$found" = "1" ] || fail "canary token ${token} not found in the restored database"
+step "canary token found: the restored copy is current and complete"
+
+expected="$(pg_restore --list "${stem}.dump" | grep -c ' TABLE public ' || true)"
+TABLES="$(psql --no-psqlrc -Atq --dbname "$SCRATCH" -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
+[ "$TABLES" = "$expected" ] || fail "restored ${TABLES} tables but the dump lists ${expected}"
+step "table count matches the dump (${TABLES})"
+
+for table in $REQUIRED_TABLES; do
+  [[ "$table" =~ $ident ]] || fail "unsafe table name in PGBACKUP_REQUIRED_TABLES: ${table}"
+  rows="$(psql --no-psqlrc -Atq --dbname "$SCRATCH" -c "SELECT count(*) FROM public.${table}")" || fail "required table ${table} is missing"
+  step "table ${table}: ${rows} rows"
+done
+
+grep -q '^CREATE ROLE ' "${stem}.globals.sql" || fail "globals file contains no roles"
+step "globals file contains roles"

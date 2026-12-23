@@ -1,0 +1,26 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=PostgreSQL logical backup (pg_dump)
+Documentation=https://www.postgresql.org/docs/current/app-pgdump.html
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+Environment=PGBACKUP_DB={{ postgresql_backup_db_name }}
+Environment=PGBACKUP_DIR={{ postgresql_backup_dir }}
+Environment=PGBACKUP_KEEP={{ postgresql_backup_keep }}
+Environment=PGBACKUP_TEXTFILE_DIR={{ postgresql_backup_textfile_dir }}
+ExecStart=/usr/local/sbin/pg-backup
+TimeoutStartSec=30min
+# Be gentle with the database server that is serving traffic.
+Nice=10
+IOSchedulingClass=idle
+# The job may only write where it needs to.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ postgresql_backup_dir }} -{{ postgresql_backup_textfile_dir }}

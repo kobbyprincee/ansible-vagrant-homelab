@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Managed by Ansible. Manual edits will be overwritten.
+#
+# pg-backup: dump one database plus the cluster's roles, verify the result,
+# apply retention, and publish metrics for Prometheus (node_exporter textfile).
+#
+# Configuration comes from the environment (set in pg-backup.service):
+#   PGBACKUP_DB            database to dump
+#   PGBACKUP_DIR           directory that holds the backup sets
+#   PGBACKUP_KEEP          number of backup sets to keep
+#   PGBACKUP_TEXTFILE_DIR  node_exporter textfile directory (empty disables metrics)
+set -Eeuo pipefail
+umask 077
+
+: "${PGBACKUP_DB:?PGBACKUP_DB is not set}"
+: "${PGBACKUP_DIR:?PGBACKUP_DIR is not set}"
+: "${PGBACKUP_KEEP:?PGBACKUP_KEEP is not set}"
+TEXTFILE_DIR="${PGBACKUP_TEXTFILE_DIR:-}"
+
+if ! [[ "$PGBACKUP_KEEP" =~ ^[0-9]+$ ]] || [ "$PGBACKUP_KEEP" -lt 1 ]; then
+  echo "pg-backup: PGBACKUP_KEEP must be a whole number of at least 1" >&2
+  exit 64
+fi
+
+# One backup or restore test at a time. Failing to get the lock is not a backup
+# failure, so this happens before the exit trap and leaves the metrics alone.
+exec 9>"${PGBACKUP_DIR}/.lock"
+flock -n 9 || { echo "pg-backup: another backup or restore test is running" >&2; exit 75; }
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BASE="${PGBACKUP_DIR}/${PGBACKUP_DB}-${STAMP}"
+START="$(date +%s)"
+SUCCESS=0
+
+write_metrics() {
+  { [ -n "$TEXTFILE_DIR" ] && [ -d "$TEXTFILE_DIR" ]; } || return 0
+  local newest last_ok=0 size=0 sets tmp
+  # A set is complete only once its .sha256 marker exists (it is written last).
+  newest="$(find "$PGBACKUP_DIR" -maxdepth 1 -name "${PGBACKUP_DB}-*.dump.sha256" -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2- || true)"
+  if [ -n "$newest" ]; then
+    last_ok="$(stat -c %Y "$newest")"
+    size="$(stat -c %s "${newest%.sha256}")"
+  fi
+  sets="$(find "$PGBACKUP_DIR" -maxdepth 1 -name "${PGBACKUP_DB}-*.dump.sha256" | wc -l)"
+  tmp="$(mktemp "${TEXTFILE_DIR}/.pg_backup.XXXXXX")"
+  cat >"$tmp" <<METRICS
+# HELP pg_backup_last_attempt_success 1 if the most recent backup attempt succeeded, 0 if it failed.
+# TYPE pg_backup_last_attempt_success gauge
+pg_backup_last_attempt_success ${SUCCESS}
+# HELP pg_backup_last_attempt_timestamp_seconds Unix time of the most recent backup attempt.
+# TYPE pg_backup_last_attempt_timestamp_seconds gauge
+pg_backup_last_attempt_timestamp_seconds ${START}
+# HELP pg_backup_last_success_timestamp_seconds Unix time of the newest complete backup set.
+# TYPE pg_backup_last_success_timestamp_seconds gauge
+pg_backup_last_success_timestamp_seconds ${last_ok}
+# HELP pg_backup_last_size_bytes Size of the newest complete dump file.
+# TYPE pg_backup_last_size_bytes gauge
+pg_backup_last_size_bytes ${size}
+# HELP pg_backup_sets Number of complete backup sets on disk.
+# TYPE pg_backup_sets gauge
+pg_backup_sets ${sets}
+# HELP pg_backup_duration_seconds Duration of the most recent backup attempt.
+# TYPE pg_backup_duration_seconds gauge
+pg_backup_duration_seconds $(( $(date +%s) - START ))
+METRICS
+  chmod 0644 "$tmp"
+  mv "$tmp" "${TEXTFILE_DIR}/pg_backup.prom"
+}
+
+on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "pg-backup: FAILED with exit code ${rc}" >&2
+    rm -f -- "${BASE}.dump.partial" "${BASE}.globals.sql.partial" "${BASE}.canary"
+  fi
+  write_metrics || echo "pg-backup: could not write metrics" >&2
+  exit "$rc"
+}
+trap on_exit EXIT
+
+# 1. Canary: a fresh token written to the database just before the dump. The
+#    restore test must find exactly this token in the restored copy, which proves
+#    the dump is current and that the restore really worked.
+TOKEN="${STAMP}-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --dbname "$PGBACKUP_DB" >/dev/null <<SQL
+INSERT INTO backup_canary (token) VALUES ('${TOKEN}');
+DELETE FROM backup_canary WHERE created_at < now() - interval '90 days';
+SQL
+printf '%s\n' "$TOKEN" >"${BASE}.canary"
+
+# 2. The database, in custom format: compressed, and restorable table by table.
+pg_dump --format=custom --file="${BASE}.dump.partial" "$PGBACKUP_DB"
+
+# 3. Roles and other cluster-wide objects, which pg_dump does not include.
+pg_dumpall --globals-only --file="${BASE}.globals.sql.partial"
+
+# 4. Cheap integrity check: the archive must be readable end to end.
+pg_restore --list "${BASE}.dump.partial" >/dev/null
+
+# 5. Publish the files, then write the checksum marker last.
+mv -- "${BASE}.dump.partial" "${BASE}.dump"
+mv -- "${BASE}.globals.sql.partial" "${BASE}.globals.sql"
+(
+  cd "$PGBACKUP_DIR"
+  sha256sum "$(basename "$BASE").dump" "$(basename "$BASE").globals.sql" >"$(basename "$BASE").dump.sha256"
+)
+
+# 6. Retention: keep the newest PGBACKUP_KEEP complete sets, remove the rest.
+mapfile -t sets < <(find "$PGBACKUP_DIR" -maxdepth 1 -name "${PGBACKUP_DB}-*.dump.sha256" -printf '%f\n' | sort -r)
+if [ "${#sets[@]}" -gt "$PGBACKUP_KEEP" ]; then
+  for marker in "${sets[@]:PGBACKUP_KEEP}"; do
+    stem="${PGBACKUP_DIR}/${marker%.dump.sha256}"
+    echo "pg-backup: removing old set ${marker%.dump.sha256}"
+    rm -f -- "${stem}.dump" "${stem}.globals.sql" "${stem}.canary" "${stem}.dump.sha256"
+  done
+fi
+# Leftovers from a crashed run
+find "$PGBACKUP_DIR" -maxdepth 1 -name '*.partial' -mmin +1440 -delete
+
+echo "pg-backup: wrote ${BASE}.dump ($(stat -c %s "${BASE}.dump") bytes) in $(( $(date +%s) - START ))s"
+SUCCESS=1

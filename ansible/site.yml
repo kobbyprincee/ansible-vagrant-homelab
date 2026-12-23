@@ -41,6 +41,13 @@
     - role: prometheus
       tags: [prometheus]
 
+- name: Database backups
+  hosts: database
+  become: true
+  roles:
+    - role: postgresql_backup
+      tags: [postgresql_backup]
+
 - name: Trust the lab CA on every node
   hosts: all
   become: true

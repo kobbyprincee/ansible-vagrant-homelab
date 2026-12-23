@@ -1,0 +1,22 @@
+---
+# Must match the database created by the postgresql role (postgresql_db_name).
+postgresql_backup_db_name: appdb
+
+# Where backup sets live on the database host, and how many complete sets to keep.
+postgresql_backup_dir: /var/backups/postgresql
+postgresql_backup_keep: 14
+
+# The restore test keeps its own small state here.
+postgresql_backup_state_dir: /var/lib/pg-backup
+
+# systemd calendar expressions (check with: systemd-analyze calendar "<expression>").
+postgresql_backup_schedule: "*-*-* 02:30:00"
+postgresql_backup_restore_test_schedule: "Sun *-*-* 03:30:00"
+
+# Tables that must exist (and be readable) in every restored copy. Add your own
+# application tables here so the restore test checks them too.
+postgresql_backup_required_tables:
+  - backup_canary
+
+# node_exporter's textfile directory. Metrics are only written if it exists.
+postgresql_backup_textfile_dir: /var/lib/node_exporter/textfile
