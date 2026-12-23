@@ -12,6 +12,7 @@ Type=simple
 ExecStart=/usr/local/bin/node_exporter \
   --web.listen-address={{ node_exporter_listen_address }}:{{ node_exporter_port }} \
   --collector.systemd \
+  --collector.textfile.directory={{ node_exporter_textfile_dir }} \
   "--collector.systemd.unit-include={{ node_exporter_systemd_units }}"
 Restart=on-failure
 RestartSec=5

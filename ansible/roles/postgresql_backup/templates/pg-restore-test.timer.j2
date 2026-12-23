@@ -1,0 +1,12 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=Run the PostgreSQL restore test on a schedule
+
+[Timer]
+OnCalendar={{ postgresql_backup_restore_test_schedule }}
+RandomizedDelaySec=10min
+Persistent=true
+Unit=pg-restore-test.service
+
+[Install]
+WantedBy=timers.target

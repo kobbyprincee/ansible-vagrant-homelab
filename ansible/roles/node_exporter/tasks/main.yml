@@ -17,6 +17,14 @@
     shell: /sbin/nologin
     create_home: false
 
+- name: Create the textfile collector directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: "{{ node_exporter_textfile_owner }}"
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "0755"
+
 - name: Download the release archive and verify its checksum
   ansible.builtin.get_url:
     url: "{{ node_exporter_download_url }}"

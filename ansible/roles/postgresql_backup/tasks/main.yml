@@ -1,0 +1,63 @@
+---
+- name: Create the backup directory
+  ansible.builtin.file:
+    path: "{{ postgresql_backup_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+- name: Create the state directory
+  ansible.builtin.file:
+    path: "{{ postgresql_backup_state_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+- name: Create the canary table that proves a restore is complete and current
+  community.postgresql.postgresql_table:
+    login_db: "{{ postgresql_backup_db_name }}"
+    table: backup_canary
+    columns:
+      - id bigserial PRIMARY KEY
+      - token text NOT NULL
+      - created_at timestamptz NOT NULL DEFAULT now()
+    owner: postgres
+  become: true
+  become_user: postgres
+
+- name: Install the backup and restore-test scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: postgres
+    mode: "0750"
+  loop:
+    - pg-backup
+    - pg-restore-test
+
+- name: Install the systemd services and timers
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pg-backup.service
+    - pg-backup.timer
+    - pg-restore-test.service
+    - pg-restore-test.timer
+  notify: Restart backup timers
+
+- name: Enable and start the timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - pg-backup.timer
+    - pg-restore-test.timer

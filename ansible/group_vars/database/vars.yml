@@ -1,2 +1,6 @@
 ---
 postgresql_db_password: "{{ vault_postgresql_db_password }}"
+
+# The backup jobs run as postgres and publish metrics through node_exporter's
+# textfile directory, so that directory must be owned by postgres on this host.
+node_exporter_textfile_owner: postgres

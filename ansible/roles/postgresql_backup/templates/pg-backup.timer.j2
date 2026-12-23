@@ -1,0 +1,13 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=Run the PostgreSQL backup on a schedule
+
+[Timer]
+OnCalendar={{ postgresql_backup_schedule }}
+RandomizedDelaySec=5min
+# Run a missed backup as soon as the machine is next up (these VMs are often off at night).
+Persistent=true
+Unit=pg-backup.service
+
+[Install]
+WantedBy=timers.target
