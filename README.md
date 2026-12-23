@@ -5,12 +5,13 @@
 A five-node environment that runs on one laptop and is built entirely as code.
 Vagrant creates the virtual machines on KVM/libvirt, and Ansible configures them
 into a load-balanced web tier in front of a PostgreSQL database, with Prometheus
-monitoring every node. Client and database connections are encrypted with TLS, and
-every secret is kept out of the repository.
+monitoring every node and scheduled database backups that are tested by restoring
+them. Client and database connections are encrypted with TLS, and every secret is
+kept out of the repository.
 
 > **Status:** a learning lab, not a production system. It exists to practise
-> infrastructure as code, configuration management, secrets handling, TLS and
-> monitoring on RHEL-family Linux (Rocky Linux).
+> infrastructure as code, configuration management, secrets handling, TLS,
+> monitoring, and backup and recovery on RHEL-family Linux (Rocky Linux).
 
 ## Architecture
 
@@ -35,7 +36,7 @@ flowchart LR
 |---|---|---|
 | `lb` | 192.168.60.10 | HAProxy: HTTPS termination, HTTP to HTTPS redirect, round-robin balancing with health checks |
 | `web1`, `web2` | 192.168.60.11, .12 | nginx serving a page that identifies the node |
-| `db` | 192.168.60.13 | PostgreSQL, reachable only from the web nodes, only over TLS |
+| `db` | 192.168.60.13 | PostgreSQL, reachable only from the web nodes, only over TLS; daily `pg_dump` backups with a weekly restore test |
 | `mon` | 192.168.60.14 | Prometheus server (UI on port 9090) with alert rules; scrapes node_exporter on every node, itself included |
 
 `node_exporter` runs on all five nodes, listens on each node's lab address only, and
@@ -46,14 +47,15 @@ accepts connections only from `mon`.
 | Area | How it is shown here |
 |---|---|
 | Infrastructure as code | A multi-machine `Vagrantfile` generates VMs, networking and the Ansible inventory from one data structure |
-| Configuration management | Seven Ansible roles (`common`, `web`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`) with documented defaults; the play in `site.yml` reads as a table of contents |
+| Configuration management | Eight Ansible roles (`common`, `web`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`, `postgresql_backup`) with documented defaults; the play in `site.yml` reads as a table of contents |
 | Idempotency | Re-running the playbook is safe; handlers restart or reload services only when their configuration actually changed |
 | Secrets management | Ansible Vault for the database password and CA passphrase; `no_log` on tasks that touch them; no real secrets in the repository |
 | PKI and TLS | A private CA is generated on the control node; each server creates its own private key and sends only a signing request, so keys never travel; certificates can be renewed without touching anything else |
 | Defence in depth | `listen_addresses` limited to the lab network, one firewalld rich rule per allowed client, and `pg_hba.conf` entries scoped to one user, one database and `hostssl` |
 | Observability | Prometheus scrapes every node through node_exporter; alert rules cover availability, services, CPU, memory and disk; configuration is validated with `promtool` before deployment; release downloads are pinned and checksum-verified |
+| Backup and recovery | Scheduled `pg_dump` backups on systemd timers, checksummed and retention-managed; an automated restore test that must find a random canary token in the restored copy; metrics and alerts for failed or stale backups; a documented disaster-recovery drill |
 | Quality gates | `ansible-lint` at the strictest (`production`) profile and a secret scanner run on every push and pull request |
-| RHEL-family tooling | Rocky Linux guests, `dnf` module streams, firewalld, systemd |
+| RHEL-family tooling | Rocky Linux guests, `dnf` module streams, firewalld, systemd units, timers and sandboxing |
 
 ## Security design
 
@@ -62,6 +64,7 @@ accepts connections only from `mon`.
 - **Least privilege.** The load balancer cannot reach the database port at all. Only the web nodes can. Only the monitoring node can read the exporter ports.
 - **Monitoring is not exposed.** Exporters and the Prometheus UI listen on lab addresses only, and the Prometheus UI has no authentication, which is acceptable only because the network is private.
 - **Pinned, verified downloads.** Prometheus and node_exporter are installed from pinned releases whose sha256 is checked before unpacking.
+- **Backups are checked, not assumed.** Every backup set is checksummed, and a weekly job restores the newest one into a scratch database and verifies it. Backup files are private to the `postgres` user (mode 0600 in a 0750 directory) and the jobs run sandboxed. They are stored on the database VM itself, so copying them off the host is on the roadmap.
 - **Fail loudly.** The PostgreSQL role refuses to run without a vault-supplied password of at least 12 characters, and Prometheus configuration and rules are checked with `promtool` before they are installed.
 
 ## Repository layout
@@ -83,7 +86,8 @@ accepts connections only from `mon`.
 │       ├── postgresql/          # database, access control, TLS
 │       ├── tls_cert/            # issues certificates from the lab CA
 │       ├── node_exporter/       # host metrics agent on every node
-│       └── prometheus/          # monitoring server, scrape config, alert rules
+│       ├── prometheus/          # monitoring server, scrape config, alert rules
+│       └── postgresql_backup/   # scheduled pg_dump backups and the restore test
 ├── scripts/public-audit.sh      # checks the repo is safe to publish
 └── .github/
     ├── workflows/lint.yml       # CI: ansible-lint and secret scanning
@@ -135,12 +139,50 @@ vagrant ssh web1 -c "sudo dnf install -y postgresql >/dev/null 2>&1; \
 curl -sG http://192.168.60.14:9090/api/v1/query --data-urlencode 'query=up{job="node"}' \
   | python3 -c 'import sys,json; [print(r["metric"]["host"], r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]]'
 
+# Take a backup now and prove it restores (a scratch database is created and dropped again)
+vagrant ssh db -c "sudo systemctl start pg-backup.service && sudo systemctl start pg-restore-test.service && sudo journalctl -u pg-restore-test -n 12 --no-pager"
+
 # Re-running changes nothing
 vagrant provision
 ```
 
 The Prometheus UI is at `http://192.168.60.14:9090` from the host machine
-(Status, Targets shows every node; Alerts shows the five rules).
+(Status, Targets shows every node; Alerts shows the nine rules).
+
+## Backup and recovery
+
+The `db` node backs itself up with two systemd timers:
+
+| Job | Schedule | What it does |
+|---|---|---|
+| `pg-backup` | daily, 02:30 | Dumps `appdb` (custom format) and the cluster roles, verifies the archive, writes a sha256 marker last, keeps the newest 14 sets |
+| `pg-restore-test` | weekly, Sunday 03:30 | Restores the newest set into a scratch database, checks the checksums, a canary token written just before the dump, and the table list, then drops the scratch database |
+
+Both timers use `Persistent=true`, so a run missed while the VM was off happens at the
+next boot. Each job publishes metrics through node_exporter, and Prometheus alerts when a
+backup fails, when no backup has succeeded for 26 hours, when a restore test fails, or
+when none has passed for 8 days.
+
+```bash
+vagrant ssh db
+sudo systemctl start pg-backup.service        # take a backup now
+sudo systemctl start pg-restore-test.service  # test the newest backup now
+systemctl list-timers 'pg-*'
+sudo journalctl -u pg-backup -u pg-restore-test -n 30 --no-pager
+```
+
+Restoring for real (into a rebuilt database; objects are dropped and recreated):
+
+```bash
+sudo -u postgres pg_restore --clean --if-exists --no-owner --exit-on-error \
+  --dbname=appdb /var/backups/postgresql/appdb-<timestamp>.dump
+```
+
+The disaster drill that was rehearsed: copy the newest set to the laptop, destroy the
+`db` VM, rebuild it with Ansible (which recreates an empty database), restore from the
+laptop copy, and confirm the data is back. Limits worth knowing: the backups live on the
+VM they protect until copied off, and `pg_dump` gives snapshots, not point-in-time
+recovery. See `ansible/roles/postgresql_backup/README.md`.
 
 ## Continuous integration
 
@@ -162,11 +204,14 @@ Problems met while building this, and what fixed them:
 | `verify-full` failed when connecting to the database by IP | Connecting by DNS name works with any client version, so the `common` role maintains `/etc/hosts` entries for every node |
 | Roles that silently did nothing | Scaffolded files were left as placeholders. `ansible-lint` in CI now guards against this class of mistake |
 | Prometheus scraped only one node; the others were missing from its config | Provisioning ran while the other VMs were powered off, so Vagrant left them out of the generated inventory. Start every VM (`vagrant up`), then re-run `vagrant provision` |
+| `postgresql_table` failed with `Unsupported parameters: db` | Current `community.postgresql` names the parameter `login_db`. The linter accepted the old name; running the task against a real database caught it |
+| A finished backup job looked "not active" to the systemd-state alert | A oneshot unit is inactive between runs by design. Backup health is published as metrics through node_exporter's textfile collector instead, with alerts on failure and on staleness |
 
 ## Roadmap
 
 - Role tests with Molecule
-- Scheduled `pg_dump` backups with a tested restore
+- Copy backups off the host, encrypted
+- Point-in-time recovery with WAL archiving (for example pgBackRest)
 - Re-encrypt the HAProxy-to-nginx hop
 - Alertmanager notifications and Grafana dashboards
 - HAProxy and PostgreSQL exporters
