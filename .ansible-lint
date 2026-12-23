@@ -16,7 +16,6 @@ exclude_paths:
   # Encrypted files cannot be parsed without the vault password,
   # and CI deliberately never has it.
   - ansible/group_vars/all/vault.yml
-  - ansible/group_vars/database/vault.yml
 
 # Resolve collections from what is already installed (CI installs them explicitly)
 offline: true

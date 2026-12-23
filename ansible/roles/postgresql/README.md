@@ -6,6 +6,11 @@ PostgreSQL server with restricted access and TLS.
 - Listens only on localhost and the host's lab address
 - `pg_hba.conf` allows one user to one database, from the web nodes only, using `hostssl` and `scram-sha-256`
 - firewalld allows the database port only from those nodes
+- Applies `files/schema.sql` as the `postgres` OS user over the local socket;
+  the script starts with `SET ROLE appuser`, so the guestbook table and
+  sequence are owned by the application user. A preceding query skips the
+  script when the table and index already exist, so re-provisioning reports no
+  change
 - Refuses to run unless `postgresql_db_password` is supplied and at least 12 characters long
 
 | Variable | Default | Purpose |

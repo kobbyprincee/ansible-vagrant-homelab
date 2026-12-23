@@ -1,0 +1,25 @@
+[Unit]
+Description=Homelab guestbook web application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ webapp_user }}
+Group={{ webapp_group }}
+WorkingDirectory={{ webapp_dir }}
+ExecStart={{ webapp_dir }}/venv/bin/gunicorn --workers {{ webapp_workers }} --bind {{ webapp_listen }} --access-logfile - app:app
+Restart=on-failure
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

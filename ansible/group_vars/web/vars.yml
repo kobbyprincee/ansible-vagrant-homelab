@@ -1,0 +1,2 @@
+---
+webapp_db_password: "{{ vault_postgresql_db_password }}"

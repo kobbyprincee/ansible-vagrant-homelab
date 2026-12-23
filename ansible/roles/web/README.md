@@ -1,14 +1,13 @@
 # web
 
-nginx web server.
+nginx base configuration for the web tier.
 
 - Installs and starts nginx, hides the server version, and opens HTTP in firewalld
-- Deploys a page that names the node, so load balancing is visible
-- Reloads nginx only when its configuration changes (handler)
+- The `webapp` role replaces the default server with a reverse proxy to the
+  guestbook application
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `web_package` / `web_service` | `nginx` | Package and service name |
-| `web_document_root` | `/usr/share/nginx/html` | Where the page is written |
 | `web_firewalld_service` | `http` | firewalld service to open |
 | `web_server_tokens` | `"off"` | nginx `server_tokens` setting |

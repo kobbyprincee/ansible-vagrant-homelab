@@ -1,0 +1,10 @@
+{
+  "db_host": {{ webapp_db_host | to_json }},
+  "db_port": {{ webapp_db_port | int }},
+  "db_name": {{ webapp_db_name | to_json }},
+  "db_user": {{ webapp_db_user | to_json }},
+  "db_password": {{ webapp_db_password | to_json }},
+  "sslmode": {{ webapp_db_sslmode | to_json }},
+  "sslrootcert": {{ webapp_db_sslrootcert | to_json }},
+  "node_name": {{ inventory_hostname | to_json }}
+}

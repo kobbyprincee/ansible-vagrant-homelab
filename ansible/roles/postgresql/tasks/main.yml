@@ -95,6 +95,33 @@
   become: true
   become_user: postgres
 
+- name: Install the application schema file on the database host
+  ansible.builtin.copy:
+    src: schema.sql
+    dest: /var/lib/pgsql/schema.sql
+    owner: postgres
+    group: postgres
+    mode: "0600"
+
+- name: Check whether the application schema is already present
+  community.postgresql.postgresql_query:
+    login_db: "{{ postgresql_db_name }}"
+    query: >-
+      SELECT to_regclass('public.guestbook_entries') IS NOT NULL
+             AND to_regclass('public.guestbook_entries_created_at_idx') IS NOT NULL
+             AS applied
+  become: true
+  become_user: postgres
+  register: postgresql_schema_state
+
+- name: Apply the application schema
+  community.postgresql.postgresql_script:
+    login_db: "{{ postgresql_db_name }}"
+    path: /var/lib/pgsql/schema.sql
+  become: true
+  become_user: postgres
+  when: not (postgresql_schema_state.query_result[0].applied | bool)
+
 - name: Allow PostgreSQL only from the allowed group's addresses
   ansible.posix.firewalld:
     rich_rule: >-

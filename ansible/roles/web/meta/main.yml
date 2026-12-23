@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: homelab
-  description: Nginx web server with a node-identifying page
+  description: Nginx base configuration for the web tier
   license: MIT
   min_ansible_version: "2.16"
   platforms:

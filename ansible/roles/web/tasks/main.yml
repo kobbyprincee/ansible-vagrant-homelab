@@ -11,12 +11,6 @@
     mode: "0644"
   notify: Reload nginx
 
-- name: Deploy the node-identifying page
-  ansible.builtin.template:
-    src: index.html.j2
-    dest: "{{ web_document_root }}/index.html"
-    mode: "0644"
-
 - name: Start and enable nginx
   ansible.builtin.service:
     name: "{{ web_service }}"

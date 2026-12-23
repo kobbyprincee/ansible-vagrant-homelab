@@ -6,6 +6,23 @@
     - role: common
       tags: [common]
 
+- name: Trust the lab CA on every node
+  hosts: all
+  become: true
+  tags: [trust]
+  tasks:
+    - name: Install the lab CA certificate into the system trust store
+      ansible.builtin.copy:
+        src: "{{ tls_ca_dir }}/ca.crt"
+        dest: /etc/pki/ca-trust/source/anchors/homelab-ca.crt
+        mode: "0644"
+      notify: Update CA trust
+
+  handlers:
+    - name: Update CA trust
+      ansible.builtin.command: update-ca-trust extract
+      changed_when: true
+
 - name: Web tier
   hosts: web
   become: true
@@ -27,6 +44,13 @@
     - role: postgresql
       tags: [postgresql]
 
+- name: Web application
+  hosts: web
+  become: true
+  roles:
+    - role: webapp
+      tags: [webapp]
+
 - name: Metrics exporter on every node
   hosts: all
   become: true
@@ -47,20 +71,3 @@
   roles:
     - role: postgresql_backup
       tags: [postgresql_backup]
-
-- name: Trust the lab CA on every node
-  hosts: all
-  become: true
-  tags: [trust]
-  tasks:
-    - name: Install the lab CA certificate into the system trust store
-      ansible.builtin.copy:
-        src: "{{ tls_ca_dir }}/ca.crt"
-        dest: /etc/pki/ca-trust/source/anchors/homelab-ca.crt
-        mode: "0644"
-      notify: Update CA trust
-
-  handlers:
-    - name: Update CA trust
-      ansible.builtin.command: update-ca-trust extract
-      changed_when: true

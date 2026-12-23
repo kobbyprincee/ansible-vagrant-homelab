@@ -1,7 +1,14 @@
 ---
-# Copy this file to vault.yml, replace the value, then encrypt it:
+# Copy this file to vault.yml, replace both values, then encrypt it:
 #   cp ansible/group_vars/all/vault.yml.example ansible/group_vars/all/vault.yml
 #   ansible-vault encrypt ansible/group_vars/all/vault.yml
-# This passphrase protects the lab CA private key.
+#
+# vault_tls_ca_passphrase protects the lab CA private key.
 # Generate a value with:  openssl rand -base64 32 | tr -d '=+/'
 vault_tls_ca_passphrase: "CHANGE_ME"
+#
+# vault_postgresql_db_password is the application database user's password.
+# The postgresql role refuses to run with one under 12 characters, and the web
+# tier uses the same value to connect over TLS.
+# Generate a value with:  openssl rand -base64 24 | tr -d '=+/'
+vault_postgresql_db_password: "CHANGE_ME"
