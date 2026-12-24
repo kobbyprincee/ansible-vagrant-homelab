@@ -15,6 +15,13 @@
       - python3-libsemanage
     state: present
 
+- name: Issue this web node's TLS certificate
+  ansible.builtin.include_role:
+    name: tls_cert
+  vars:
+    tls_cert_name: "{{ webapp_cert_name }}"
+    tls_cert_dir: "{{ webapp_cert_dir }}"
+
 - name: Allow nginx to connect to the loopback Gunicorn upstream (SELinux)
   ansible.posix.seboolean:
     name: httpd_can_network_connect
@@ -117,3 +124,26 @@
     mode: "0644"
     validate: nginx -t -c %s
   notify: Reload nginx
+
+- name: Reload nginx if its certificate or key changed
+  ansible.builtin.debug:
+    msg: The nginx certificate or key changed
+  changed_when: tls_cert_changed | default(false) | bool
+  notify: Reload nginx
+
+- name: Remove the old plaintext HTTP rule
+  ansible.posix.firewalld:
+    service: http
+    permanent: true
+    immediate: true
+    state: disabled
+
+- name: Allow HTTPS from the load balancer only
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule family="ipv4" source address="{{ hostvars[item].lab_ip }}"
+      port port="{{ webapp_https_port }}" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ groups[webapp_firewall_source_group] }}"

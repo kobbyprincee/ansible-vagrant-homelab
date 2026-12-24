@@ -5,6 +5,10 @@ webapp_user: webapp
 webapp_group: webapp
 webapp_listen: 127.0.0.1:8000
 webapp_workers: 2
+webapp_https_port: 443
+webapp_cert_name: "{{ inventory_hostname }}"
+webapp_cert_dir: /etc/pki/lab
+webapp_firewall_source_group: loadbalancer
 
 webapp_db_host: db
 webapp_db_port: 5432

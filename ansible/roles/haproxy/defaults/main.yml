@@ -1,7 +1,9 @@
 ---
 haproxy_frontend_port: 80
 haproxy_backend_group: web
-haproxy_backend_port: 80
+haproxy_backend_port: 443
+haproxy_backend_ca_file: /etc/pki/ca-trust/source/anchors/homelab-ca.crt
+haproxy_backend_min_tls: TLSv1.2
 haproxy_balance: roundrobin
 haproxy_https_enabled: true
 haproxy_https_port: 443
