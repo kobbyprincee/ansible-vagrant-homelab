@@ -1,8 +1,0 @@
----
-# Copy this file to vault.yml, replace the value, then encrypt it:
-#   cp ansible/group_vars/database/vault.yml.example ansible/group_vars/database/vault.yml
-#   ansible-vault encrypt ansible/group_vars/database/vault.yml
-# Generate a value with:  openssl rand -base64 24 | tr -d '=+/'
-# The placeholder is deliberately too short: the postgresql role refuses to run
-# with a password under 12 characters, so forgetting this step fails loudly.
-vault_postgresql_db_password: "CHANGE_ME"

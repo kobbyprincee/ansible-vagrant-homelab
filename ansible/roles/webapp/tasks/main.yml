@@ -1,0 +1,119 @@
+---
+- name: Refuse to run without a database password
+  ansible.builtin.assert:
+    that:
+      - webapp_db_password is defined
+      - webapp_db_password | length >= 12
+    fail_msg: "webapp_db_password must come from the vault and be at least 12 characters"
+  no_log: true
+
+- name: Install Python runtime packages
+  ansible.builtin.dnf:
+    name:
+      - python3
+      - python3-pip
+      - python3-libsemanage
+    state: present
+
+- name: Allow nginx to connect to the loopback Gunicorn upstream (SELinux)
+  ansible.posix.seboolean:
+    name: httpd_can_network_connect
+    state: true
+    persistent: true
+
+- name: Create the application group
+  ansible.builtin.group:
+    name: "{{ webapp_group }}"
+    system: true
+    state: present
+
+- name: Create the application user
+  ansible.builtin.user:
+    name: "{{ webapp_user }}"
+    group: "{{ webapp_group }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ webapp_dir }}"
+    create_home: false
+    state: present
+
+- name: Create the application directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ webapp_dir }}", owner: root, group: root, mode: "0755" }
+    - { path: "{{ webapp_dir }}/templates", owner: root, group: root, mode: "0755" }
+    - { path: "{{ webapp_config_dir }}", owner: root, group: "{{ webapp_group }}", mode: "0750" }
+
+- name: Deploy the application code
+  ansible.builtin.copy:
+    src: app.py
+    dest: "{{ webapp_dir }}/app.py"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart webapp
+
+- name: Deploy the application page template
+  ansible.builtin.copy:
+    src: templates/index.html
+    dest: "{{ webapp_dir }}/templates/index.html"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart webapp
+
+- name: Deploy the pinned Python requirements
+  ansible.builtin.copy:
+    src: requirements.txt
+    dest: "{{ webapp_dir }}/requirements.txt"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the virtualenv and install pinned dependencies
+  ansible.builtin.pip:
+    requirements: "{{ webapp_dir }}/requirements.txt"
+    virtualenv: "{{ webapp_dir }}/venv"
+    virtualenv_command: python3 -m venv
+  notify: Restart webapp
+
+- name: Deploy the application configuration
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ webapp_config_dir }}/config.json"
+    owner: root
+    group: "{{ webapp_group }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart webapp
+
+- name: Deploy the systemd service
+  ansible.builtin.template:
+    src: webapp.service.j2
+    dest: /etc/systemd/system/webapp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart webapp
+
+- name: Start and enable the application service
+  ansible.builtin.systemd:
+    name: webapp
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Deploy the nginx configuration and reverse proxy site
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nginx -t -c %s
+  notify: Reload nginx

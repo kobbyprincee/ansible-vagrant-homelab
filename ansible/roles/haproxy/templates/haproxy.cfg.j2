@@ -27,6 +27,8 @@ frontend https_in
 
 backend app
     balance {{ haproxy_balance }}
+    option httpchk GET /healthz
+    http-check expect status 200
 {% for h in groups[haproxy_backend_group] %}
-    server {{ h }} {{ hostvars[h].lab_ip | default(hostvars[h].ansible_host) }}:{{ haproxy_backend_port }} check
+    server {{ h }} {{ hostvars[h].lab_ip | default(hostvars[h].ansible_host) }}:{{ haproxy_backend_port }} check inter 2s fall 3 rise 2
 {% endfor %}

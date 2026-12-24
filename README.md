@@ -4,10 +4,11 @@
 
 A five-node environment that runs on one laptop and is built entirely as code.
 Vagrant creates the virtual machines on KVM/libvirt, and Ansible configures them
-into a load-balanced web tier in front of a PostgreSQL database, with Prometheus
-monitoring every node and scheduled database backups that are tested by restoring
-them. Client and database connections are encrypted with TLS, and every secret is
-kept out of the repository.
+into a load-balanced web tier running a real guestbook application that reads and
+writes a PostgreSQL database over verified TLS, with Prometheus monitoring every
+node and scheduled database backups that are tested by restoring them. Client
+and database connections are encrypted with TLS, and every secret is kept out
+of the repository.
 
 > **Status:** a learning lab, not a production system. It exists to practise
 > infrastructure as code, configuration management, secrets handling, TLS,
@@ -27,15 +28,15 @@ flowchart LR
   end
   lb -->|HTTP, round robin| web1
   lb -->|HTTP, round robin| web2
-  web1 -->|TLS verify-full| db
-  web2 -->|TLS verify-full| db
+  web1 -->|"guestbook app, TLS verify-full"| db
+  web2 -->|"guestbook app, TLS verify-full"| db
   mon -.->|"scrapes node_exporter :9100"| lb & web1 & web2 & db
 ```
 
 | Node | IP | Role |
 |---|---|---|
 | `lb` | 192.168.60.10 | HAProxy: HTTPS termination, HTTP to HTTPS redirect, round-robin balancing with health checks |
-| `web1`, `web2` | 192.168.60.11, .12 | nginx serving a page that identifies the node |
+| `web1`, `web2` | 192.168.60.11, .12 | nginx reverse proxy → Gunicorn/Flask guestbook that reads and writes PostgreSQL; page identifies the node |
 | `db` | 192.168.60.13 | PostgreSQL, reachable only from the web nodes, only over TLS; daily `pg_dump` backups with a weekly restore test |
 | `mon` | 192.168.60.14 | Prometheus server (UI on port 9090) with alert rules; scrapes node_exporter on every node, itself included |
 
@@ -47,11 +48,12 @@ accepts connections only from `mon`.
 | Area | How it is shown here |
 |---|---|
 | Infrastructure as code | A multi-machine `Vagrantfile` generates VMs, networking and the Ansible inventory from one data structure |
-| Configuration management | Eight Ansible roles (`common`, `web`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`, `postgresql_backup`) with documented defaults; the play in `site.yml` reads as a table of contents |
+| Configuration management | Nine Ansible roles (`common`, `web`, `webapp`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`, `postgresql_backup`) with documented defaults; the play in `site.yml` reads as a table of contents |
 | Idempotency | Re-running the playbook is safe; handlers restart or reload services only when their configuration actually changed |
 | Secrets management | Ansible Vault for the database password and CA passphrase; `no_log` on tasks that touch them; no real secrets in the repository |
 | PKI and TLS | A private CA is generated on the control node; each server creates its own private key and sends only a signing request, so keys never travel; certificates can be renewed without touching anything else |
 | Defence in depth | `listen_addresses` limited to the lab network, one firewalld rich rule per allowed client, and `pg_hba.conf` entries scoped to one user, one database and `hostssl` |
+| End-to-end application | Guestbook on both web nodes (Flask + Gunicorn in a pinned virtualenv behind nginx); data is written to and read from shared PostgreSQL, so both nodes show the same entries and each page names the node that served it. HAProxy health-checks `/healthz`, which exercises nginx → Gunicorn → PostgreSQL |
 | Observability | Prometheus scrapes every node through node_exporter; alert rules cover availability, services, CPU, memory and disk; configuration is validated with `promtool` before deployment; release downloads are pinned and checksum-verified |
 | Backup and recovery | Scheduled `pg_dump` backups on systemd timers, checksummed and retention-managed; an automated restore test that must find a random canary token in the restored copy; metrics and alerts for failed or stale backups; a documented disaster-recovery drill |
 | Quality gates | `ansible-lint` at the strictest (`production`) profile and a secret scanner run on every push and pull request |
@@ -63,6 +65,7 @@ accepts connections only from `mon`.
 - **TLS on the paths that matter.** Browser to HAProxy uses TLS 1.2 or newer. Web nodes verify the database certificate (`sslmode=verify-full`). Plaintext database connections are rejected by `hostssl`. The HAProxy-to-nginx hop and the metrics endpoints are plain HTTP inside the private lab network (see the roadmap).
 - **Least privilege.** The load balancer cannot reach the database port at all. Only the web nodes can. Only the monitoring node can read the exporter ports.
 - **Monitoring is not exposed.** Exporters and the Prometheus UI listen on lab addresses only, and the Prometheus UI has no authentication, which is acceptable only because the network is private.
+- **The app is a lab demo, not an internet service.** It uses parameterized SQL and Jinja auto-escaping, runs as an unprivileged sandboxed service on loopback behind nginx, and keeps its database password in a `0640` config file readable only by that service and root. It has no authentication, CSRF protection or rate limiting, so the guestbook must stay on the private lab network.
 - **Pinned, verified downloads.** Prometheus and node_exporter are installed from pinned releases whose sha256 is checked before unpacking.
 - **Backups are checked, not assumed.** Every backup set is checksummed, and a weekly job restores the newest one into a scratch database and verifies it. Backup files are private to the `postgres` user (mode 0600 in a 0750 directory) and the jobs run sandboxed. They are stored on the database VM itself, so copying them off the host is on the roadmap.
 - **Fail loudly.** The PostgreSQL role refuses to run without a vault-supplied password of at least 12 characters, and Prometheus configuration and rules are checked with `promtool` before they are installed.
@@ -81,7 +84,8 @@ accepts connections only from `mon`.
 │   ├── group_vars/              # environment settings and vault templates
 │   └── roles/
 │       ├── common/              # baseline packages, services, host names
-│       ├── web/                 # nginx
+│       ├── web/                 # nginx base configuration
+│       ├── webapp/              # guestbook app: Gunicorn, Flask, nginx proxy
 │       ├── haproxy/             # load balancer and HTTPS
 │       ├── postgresql/          # database, access control, TLS
 │       ├── tls_cert/            # issues certificates from the lab CA
@@ -111,10 +115,10 @@ ansible-galaxy collection install -r ansible/requirements.yml
 
 # 2. Secrets: these are NOT in the repository, you create your own
 openssl rand -base64 32 > .vault_pass && chmod 600 .vault_pass
-cp ansible/group_vars/all/vault.yml.example      ansible/group_vars/all/vault.yml
-cp ansible/group_vars/database/vault.yml.example ansible/group_vars/database/vault.yml
-# edit both files and replace CHANGE_ME with random values, then encrypt them:
-ansible-vault encrypt ansible/group_vars/all/vault.yml ansible/group_vars/database/vault.yml
+cp ansible/group_vars/all/vault.yml.example ansible/group_vars/all/vault.yml
+# edit the file and replace both CHANGE_ME values (CA passphrase and database
+# password) with random values, then encrypt it:
+ansible-vault encrypt ansible/group_vars/all/vault.yml
 
 # 3. Build everything (Vagrant runs the Ansible playbook at the end)
 vagrant up --provider=libvirt
@@ -124,13 +128,19 @@ vagrant up --provider=libvirt
 
 ```bash
 # HTTPS, verified against the lab CA: responses alternate between web1 and web2
-for i in 1 2 3 4; do curl -s --cacert pki/ca/ca.crt https://192.168.60.10; done
+for i in 1 2 3 4; do curl -s --cacert pki/ca/ca.crt https://192.168.60.10/ | grep -o 'Served by <strong>web[12]</strong>'; done
+
+# Read and write: submit an entry through the load balancer, then read it back
+curl -si --cacert pki/ca/ca.crt -X POST -d 'name=Ada' -d 'message=Hello from the LB' https://192.168.60.10/entries | head -5
+curl -s --cacert pki/ca/ca.crt https://192.168.60.10/ | grep -F 'Hello from the LB'
+# and confirm it is really in PostgreSQL, stamped with the node that wrote it
+vagrant ssh db -c "sudo -u postgres psql -d appdb -c 'SELECT id, name, message, written_by FROM guestbook_entries ORDER BY id DESC;'"
 
 # Plain HTTP is redirected
 curl -sI http://192.168.60.10 | head -3
 
 # The web tier reaches the database over verified TLS
-PW=$(ansible-vault view ansible/group_vars/database/vault.yml | awk -F'"' '/vault_postgresql_db_password/{print $2}')
+PW=$(ansible-vault view ansible/group_vars/all/vault.yml | awk -F'"' '/vault_postgresql_db_password/{print $2}')
 vagrant ssh web1 -c "sudo dnf install -y postgresql >/dev/null 2>&1; \
   PGPASSWORD='$PW' psql 'host=db dbname=appdb user=appuser sslmode=verify-full sslrootcert=/etc/pki/ca-trust/source/anchors/homelab-ca.crt' \
   -c 'select ssl, version from pg_stat_ssl where pid = pg_backend_pid();'"
@@ -206,6 +216,7 @@ Problems met while building this, and what fixed them:
 | Prometheus scraped only one node; the others were missing from its config | Provisioning ran while the other VMs were powered off, so Vagrant left them out of the generated inventory. Start every VM (`vagrant up`), then re-run `vagrant provision` |
 | `postgresql_table` failed with `Unsupported parameters: db` | Current `community.postgresql` names the parameter `login_db`. The linter accepted the old name; running the task against a real database caught it |
 | A finished backup job looked "not active" to the systemd-state alert | A oneshot unit is inactive between runs by design. Backup health is published as metrics through node_exporter's textfile collector instead, with alerts on failure and on staleness |
+| nginx returned `502 Bad Gateway` while Gunicorn was running and listening on `127.0.0.1:8000` | SELinux's stock policy blocks nginx from making outbound network connections. The `webapp` role enables the persistent `httpd_can_network_connect` boolean (and installs `python3-libsemanage` so Ansible can manage it) |
 
 ## Roadmap
 

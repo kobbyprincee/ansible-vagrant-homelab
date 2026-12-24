@@ -1,0 +1,17 @@
+---
+webapp_dir: /opt/webapp
+webapp_config_dir: /etc/webapp
+webapp_user: webapp
+webapp_group: webapp
+webapp_listen: 127.0.0.1:8000
+webapp_workers: 2
+
+webapp_db_host: db
+webapp_db_port: 5432
+webapp_db_name: appdb
+webapp_db_user: appuser
+webapp_db_sslmode: verify-full
+webapp_db_sslrootcert: /etc/pki/ca-trust/source/anchors/homelab-ca.crt
+
+# webapp_db_password has no default on purpose: it comes from the vault via
+# group_vars/web/vars.yml.

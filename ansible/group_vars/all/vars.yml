@@ -5,5 +5,10 @@ common_dnf_force_ipv4: true
 tls_ca_dir: "{{ playbook_dir }}/../pki/ca"
 tls_ca_passphrase: "{{ vault_tls_ca_passphrase }}"
 
+# --- Database ---
+# Shared by the database role (which creates the user) and the web tier (which
+# connects as that user). The secret itself lives in group_vars/all/vault.yml.
+postgresql_db_password: "{{ vault_postgresql_db_password }}"
+
 # --- Monitoring ---
 monitoring_node_exporter_port: 9100

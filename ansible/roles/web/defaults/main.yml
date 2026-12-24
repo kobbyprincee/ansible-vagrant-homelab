@@ -1,6 +1,5 @@
 ---
 web_package: nginx
 web_service: nginx
-web_document_root: /usr/share/nginx/html
 web_firewalld_service: http
 web_server_tokens: "off"
