@@ -28,8 +28,14 @@ http {
     include /etc/nginx/conf.d/*.conf;
 
     server {
-        listen 80 default_server;
-        server_name _;
+        listen {{ webapp_https_port }} ssl default_server;
+        server_name {{ inventory_hostname }};
+
+        ssl_certificate {{ webapp_cert_dir }}/{{ webapp_cert_name }}.crt;
+        ssl_certificate_key {{ webapp_cert_dir }}/{{ webapp_cert_name }}.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 10m;
 
         location / {
             proxy_pass http://{{ webapp_listen }};

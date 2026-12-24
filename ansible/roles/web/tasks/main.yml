@@ -16,10 +16,3 @@
     name: "{{ web_service }}"
     state: started
     enabled: true
-
-- name: Open HTTP in firewalld
-  ansible.posix.firewalld:
-    service: "{{ web_firewalld_service }}"
-    permanent: true
-    immediate: true
-    state: enabled

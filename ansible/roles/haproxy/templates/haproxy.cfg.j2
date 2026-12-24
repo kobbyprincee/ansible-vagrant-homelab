@@ -2,6 +2,7 @@ global
     log /dev/log local0
     maxconn 2000
     ssl-default-bind-options ssl-min-ver TLSv1.2
+    ssl-default-server-options ssl-min-ver {{ haproxy_backend_min_tls }}
 
 defaults
     mode http
@@ -30,5 +31,5 @@ backend app
     option httpchk GET /healthz
     http-check expect status 200
 {% for h in groups[haproxy_backend_group] %}
-    server {{ h }} {{ hostvars[h].lab_ip | default(hostvars[h].ansible_host) }}:{{ haproxy_backend_port }} check inter 2s fall 3 rise 2
+    server {{ h }} {{ hostvars[h].lab_ip | default(hostvars[h].ansible_host) }}:{{ haproxy_backend_port }} ssl verify required ca-file {{ haproxy_backend_ca_file }} verifyhost {{ h }} sni str({{ h }}) check inter 2s fall 3 rise 2
 {% endfor %}
