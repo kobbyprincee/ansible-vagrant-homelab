@@ -1,0 +1,19 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=Local webhook sink for Alertmanager notifications
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /usr/local/bin/alert-sink.py
+Environment=ALERT_SINK_HOST=127.0.0.1 ALERT_SINK_PORT={{ alertmanager_webhook_sink_port }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
