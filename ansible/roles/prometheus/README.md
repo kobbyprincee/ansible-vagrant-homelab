@@ -5,6 +5,8 @@ Prometheus server that scrapes node_exporter on every node and evaluates alert r
 - Downloads a **pinned** release and verifies its sha256 before unpacking
 - Configuration and rules are checked with `promtool` before they are installed, so a typo cannot reach the running service
 - Scrape targets are generated from the inventory: one target per host, labelled with `host` and `role`
+- Sends firing and resolved alerts to Alertmanager on the monitoring host
+  (`monitoring_alertmanager_port`) using a validated `alerting` configuration
 - The web UI listens on the lab address only; firewalld allows it from the lab network
 - Retention is limited by both time and size so the data cannot fill the disk
 

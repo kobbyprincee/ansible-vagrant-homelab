@@ -23,4 +23,4 @@ node_exporter_textfile_owner: root
 node_exporter_textfile_group: "{{ node_exporter_group }}"
 
 # systemd units whose state is exported (the regex is anchored automatically).
-node_exporter_systemd_units: "(nginx|haproxy|postgresql|chronyd|firewalld)[.]service"
+node_exporter_systemd_units: "(nginx|haproxy|postgresql|chronyd|firewalld|prometheus|alertmanager|grafana)[.]service"

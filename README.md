@@ -5,8 +5,9 @@
 A five-node environment that runs on one laptop and is built entirely as code.
 Vagrant creates the virtual machines on KVM/libvirt, and Ansible configures them
 into a load-balanced web tier running a real guestbook application that reads and
-writes a PostgreSQL database over verified TLS, with Prometheus monitoring every
-node and scheduled database backups that are tested by restoring them. Both the
+writes a PostgreSQL database over verified TLS, with Prometheus, Alertmanager and
+Grafana monitoring every node and scheduled database backups that are tested by
+restoring them. Both the
 client-to-load-balancer and load-balancer-to-nginx hops use TLS, the web tier
 verifies the database certificate, and every secret is kept out of the repository.
 
@@ -24,7 +25,7 @@ flowchart LR
     web1["web1<br/>nginx (TLS) → Gunicorn/Flask"]
     web2["web2<br/>nginx (TLS) → Gunicorn/Flask"]
     db[("db<br/>PostgreSQL 16<br/>hostssl only")]
-    mon["mon<br/>Prometheus"]
+    mon["mon<br/>Prometheus · Alertmanager · Grafana"]
   end
   lb -->|"HTTPS, verify-full, round robin"| web1
   lb -->|"HTTPS, verify-full, round robin"| web2
@@ -38,7 +39,7 @@ flowchart LR
 | `lb` | 192.168.60.10 | HAProxy: HTTPS termination, HTTP to HTTPS redirect, round-robin balancing with `/healthz` checks, and verified TLS (CA + hostname + SNI) to the web nodes |
 | `web1`, `web2` | 192.168.60.11, .12 | nginx serving HTTPS on 443 (lab-CA certificate; reachable only from `lb`) and proxying to the Gunicorn/Flask guestbook, which reads and writes PostgreSQL; page identifies the node |
 | `db` | 192.168.60.13 | PostgreSQL, reachable only from the web nodes, only over TLS; daily `pg_dump` backups with a weekly restore test |
-| `mon` | 192.168.60.14 | Prometheus server (UI on port 9090) with alert rules; scrapes node_exporter on every node, itself included |
+| `mon` | 192.168.60.14 | Prometheus (UI `:9090`) with alert rules; Alertmanager (`:9093`) routing notifications to a webhook (local sink by default); Grafana (`:3000`) with a provisioned Prometheus datasource and dashboards. Prometheus scrapes node_exporter on every node, itself included |
 
 `node_exporter` runs on all five nodes, listens on each node's lab address only, and
 accepts connections only from `mon`.
@@ -48,13 +49,14 @@ accepts connections only from `mon`.
 | Area | How it is shown here |
 |---|---|
 | Infrastructure as code | A multi-machine `Vagrantfile` generates VMs, networking and the Ansible inventory from one data structure |
-| Configuration management | Nine Ansible roles (`common`, `web`, `webapp`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`, `postgresql_backup`) with documented defaults; the play in `site.yml` reads as a table of contents |
+| Configuration management | Eleven Ansible roles (`common`, `web`, `webapp`, `haproxy`, `postgresql`, `tls_cert`, `node_exporter`, `prometheus`, `alertmanager`, `grafana`, `postgresql_backup`) with documented defaults; the play in `site.yml` reads as a table of contents |
 | Idempotency | Re-running the playbook is safe; handlers restart or reload services only when their configuration actually changed |
 | Secrets management | Ansible Vault for the database password and CA passphrase; `no_log` on tasks that touch them; no real secrets in the repository |
 | PKI and TLS | A private CA is generated on the control node; each server creates its own private key and sends only a signing request, so keys never travel; certificates can be renewed without touching anything else. The client-to-HAProxy hop and the HAProxy-to-nginx hop both use TLS 1.2 or newer; HAProxy re-encrypts and verifies each web node's certificate (`verifyhost` + SNI) |
 | Defence in depth | `listen_addresses` limited to the lab network, web nodes accept HTTPS only from `lb`, one firewalld rich rule per allowed client, and `pg_hba.conf` entries scoped to one user, one database and `hostssl` |
 | End-to-end application | Guestbook on both web nodes (Flask + Gunicorn in a pinned virtualenv behind TLS nginx); data is written to and read from shared PostgreSQL, so both nodes show the same entries and each page names the node that served it. HAProxy health-checks `/healthz`, which exercises TLS → nginx → Gunicorn → PostgreSQL |
 | Observability | Prometheus scrapes every node through node_exporter; alert rules cover availability, services, CPU, memory and disk; configuration is validated with `promtool` before deployment; release downloads are pinned and checksum-verified |
+| Alerting and dashboards | Prometheus sends firing and resolved alerts to Alertmanager, which routes them by severity to a webhook (a local sink on `mon` by default, configurable through the vault), with grouping, repeat intervals and inhibition; Grafana provisions its Prometheus datasource and dashboards from JSON files in the repository |
 | Backup and recovery | Scheduled `pg_dump` backups on systemd timers, checksummed and retention-managed; an automated restore test that must find a random canary token in the restored copy; metrics and alerts for failed or stale backups; a documented disaster-recovery drill |
 | Quality gates | `ansible-lint` at the strictest (`production`) profile and a secret scanner run on every push and pull request |
 | RHEL-family tooling | Rocky Linux guests, `dnf` module streams, firewalld, systemd units, timers and sandboxing |
@@ -64,7 +66,7 @@ accepts connections only from `mon`.
 - **No secrets in git.** `vault.yml` files are git-ignored; only `vault.yml.example` templates are committed. The CA private key and vault password stay on the control machine.
 - **TLS on every external hop.** Browser to HAProxy uses TLS 1.2 or newer; HTTP on port 80 only redirects to HTTPS. HAProxy re-encrypts to nginx over TLS, verifies the web node certificate against the lab CA and checks the expected hostname (`verifyhost`, SNI `web1`/`web2`); the web nodes listen only on 443 and accept connections only from the load balancer. Web nodes verify the database certificate (`sslmode=verify-full`) and plaintext database connections are rejected by `hostssl`. Only the nginx-to-Gunicorn loopback hop on `127.0.0.1` and the node_exporter/Prometheus metrics endpoints remain plain HTTP inside the private lab network.
 - **Least privilege.** The load balancer cannot reach the database port at all. Only the web nodes can. Only the monitoring node can read the exporter ports.
-- **Monitoring is not exposed.** Exporters and the Prometheus UI listen on lab addresses only, and the Prometheus UI has no authentication, which is acceptable only because the network is private.
+- **Monitoring is not exposed.** Exporters, Prometheus, Alertmanager and Grafana listen on lab addresses only; firewalld allows the UI ports from the lab network alone. Prometheus and Alertmanager have no authentication, which is acceptable only because the network is private. Grafana requires a login: its admin password comes from the vault (stored in a `0640` config file, never logged), anonymous access and sign-up are disabled, and its dashboards are provisioned read-only from git. Release downloads for Prometheus, node_exporter, Alertmanager and Grafana are pinned and checksum-verified.
 - **The app is a lab demo, not an internet service.** It uses parameterized SQL and Jinja auto-escaping, runs as an unprivileged sandboxed service on loopback behind nginx, and keeps its database password in a `0640` config file readable only by that service and root. It has no authentication, CSRF protection or rate limiting, so the guestbook must stay on the private lab network.
 - **Pinned, verified downloads.** Prometheus and node_exporter are installed from pinned releases whose sha256 is checked before unpacking.
 - **Backups are checked, not assumed.** Every backup set is checksummed, and a weekly job restores the newest one into a scratch database and verifies it. Backup files are private to the `postgres` user (mode 0600 in a 0750 directory) and the jobs run sandboxed. They are stored on the database VM itself, so copying them off the host is on the roadmap.
@@ -91,6 +93,8 @@ accepts connections only from `mon`.
 │       ├── tls_cert/            # issues certificates from the lab CA
 │       ├── node_exporter/       # host metrics agent on every node
 │       ├── prometheus/          # monitoring server, scrape config, alert rules
+│       ├── alertmanager/        # routing, notifications and local webhook sink
+│       ├── grafana/             # dashboards and Prometheus datasource provisioning
 │       └── postgresql_backup/   # scheduled pg_dump backups and the restore test
 ├── scripts/public-audit.sh      # checks the repo is safe to publish
 └── .github/
@@ -116,8 +120,9 @@ ansible-galaxy collection install -r ansible/requirements.yml
 # 2. Secrets: these are NOT in the repository, you create your own
 openssl rand -base64 32 > .vault_pass && chmod 600 .vault_pass
 cp ansible/group_vars/all/vault.yml.example ansible/group_vars/all/vault.yml
-# edit the file and replace both CHANGE_ME values (CA passphrase and database
-# password) with random values, then encrypt it:
+# edit the file and replace all CHANGE_ME values (CA passphrase, database
+# password and Grafana admin password) with random values; vault_alert_webhook_url
+# is optional (unset uses the local webhook sink on mon), then encrypt it:
 ansible-vault encrypt ansible/group_vars/all/vault.yml
 
 # 3. Build everything (Vagrant runs the Ansible playbook at the end)
@@ -159,6 +164,23 @@ vagrant ssh web1 -c "sudo dnf install -y postgresql >/dev/null 2>&1; \
 curl -sG http://192.168.60.14:9090/api/v1/query --data-urlencode 'query=up{job="node"}' \
   | python3 -c 'import sys,json; [print(r["metric"]["host"], r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]]'
 
+# Alertmanager is ready and registered as a Prometheus alertmanager
+vagrant ssh mon -c "amtool check-config /etc/alertmanager/alertmanager.yml"
+curl -s http://192.168.60.14:9093/-/ready; echo
+curl -s http://192.168.60.14:9090/api/v1/alertmanagers | python3 -m json.tool
+
+# Send a synthetic alert and read the notification delivered to the local sink
+PW_GRAFANA=$(ansible-vault view ansible/group_vars/all/vault.yml | awk -F'"' '/vault_grafana_admin_password/{print $2}')
+vagrant ssh mon -c "amtool --alertmanager.url=http://192.168.60.14:9093 alert add TestAlert severity=warning host=mon --annotation=summary='Synthetic notification test'"
+sleep 35
+vagrant ssh mon -c "sudo journalctl -u alert-sink -n 15 --no-pager"   # expect TestAlert firing
+vagrant ssh mon -c "sudo systemctl restart alertmanager"             # clear the synthetic alert
+
+# Grafana is healthy with the provisioned datasource and dashboards
+curl -s http://192.168.60.14:3000/api/health; echo
+curl -s -u "admin:$PW_GRAFANA" http://192.168.60.14:3000/api/datasources | python3 -m json.tool
+curl -s -u "admin:$PW_GRAFANA" "http://192.168.60.14:3000/api/search?type=dash-db" | python3 -m json.tool
+
 # Take a backup now and prove it restores (a scratch database is created and dropped again)
 vagrant ssh db -c "sudo systemctl start pg-backup.service && sudo systemctl start pg-restore-test.service && sudo journalctl -u pg-restore-test -n 12 --no-pager"
 
@@ -166,8 +188,11 @@ vagrant ssh db -c "sudo systemctl start pg-backup.service && sudo systemctl star
 vagrant provision
 ```
 
-The Prometheus UI is at `http://192.168.60.14:9090` from the host machine
-(Status, Targets shows every node; Alerts shows the nine rules).
+The monitoring UIs are reachable from the host machine on `mon`:
+
+- Prometheus: `http://192.168.60.14:9090` (Status, Targets shows every node; Alerts shows the rules)
+- Alertmanager: `http://192.168.60.14:9093` (active alerts, silences)
+- Grafana: `http://192.168.60.14:3000` (log in as `admin` with the vault's `vault_grafana_admin_password`; the **Homelab** folder holds the provisioned dashboards)
 
 ## Backup and recovery
 
@@ -233,7 +258,6 @@ Problems met while building this, and what fixed them:
 - Role tests with Molecule
 - Copy backups off the host, encrypted
 - Point-in-time recovery with WAL archiving (for example pgBackRest)
-- Alertmanager notifications and Grafana dashboards
 - HAProxy and PostgreSQL exporters
 
 ## About
