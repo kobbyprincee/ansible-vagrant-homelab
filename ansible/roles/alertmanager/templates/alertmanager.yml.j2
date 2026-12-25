@@ -1,0 +1,40 @@
+---
+# Managed by Ansible. Manual edits will be overwritten.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: lab-webhook
+  group_by:
+{% for label in alertmanager_group_by %}
+    - {{ label }}
+{% endfor %}
+  group_wait: {{ alertmanager_group_wait }}
+  group_interval: {{ alertmanager_group_interval }}
+  repeat_interval: {{ alertmanager_repeat_interval }}
+  routes:
+    - matchers:
+        - severity = "critical"
+      receiver: lab-webhook
+      repeat_interval: 1h
+      continue: true
+    - matchers:
+        - severity = "warning"
+      receiver: lab-webhook
+      repeat_interval: 4h
+
+inhibit_rules:
+  # If a host is down, don't also notify about CPU/memory/disk on that host.
+  - source_matchers:
+      - alertname = "InstanceDown"
+    target_matchers:
+      - severity =~ "warning|critical"
+      - alertname != "InstanceDown"
+    equal: ['host']
+
+receivers:
+  - name: lab-webhook
+    webhook_configs:
+      - url: {{ alertmanager_webhook_url | to_json }}
+        send_resolved: true
+        max_alerts: 0

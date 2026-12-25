@@ -1,0 +1,21 @@
+# Managed by Ansible. Manual edits will be overwritten.
+[Unit]
+Description=Grafana
+Documentation=https://grafana.com/docs/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User={{ grafana_user }}
+Group={{ grafana_group }}
+ExecStart={{ grafana_home }}/bin/grafana server --homepath {{ grafana_home }} --config {{ grafana_config_dir }}/grafana.ini
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ grafana_data_dir }}
+
+[Install]
+WantedBy=multi-user.target
