@@ -12,3 +12,11 @@ vault_tls_ca_passphrase: "CHANGE_ME"
 # tier uses the same value to connect over TLS.
 # Generate a value with:  openssl rand -base64 24 | tr -d '=+/'
 vault_postgresql_db_password: "CHANGE_ME"
+
+# vault_grafana_admin_password is the built-in Grafana admin account password.
+# Minimum 12 characters. Generate with: openssl rand -base64 24 | tr -d '=+/'
+vault_grafana_admin_password: "CHANGE_ME"
+
+# Optional: if set, Alertmanager posts notifications to this URL instead of the
+# local webhook sink on mon. It may contain a token, so keep it in the vault.
+# vault_alert_webhook_url: "https://example.invalid/alerts"

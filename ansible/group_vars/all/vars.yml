@@ -12,3 +12,16 @@ postgresql_db_password: "{{ vault_postgresql_db_password }}"
 
 # --- Monitoring ---
 monitoring_node_exporter_port: 9100
+monitoring_prometheus_port: 9090
+monitoring_alertmanager_port: 9093
+monitoring_grafana_port: 3000
+monitoring_alert_sink_port: 9095
+
+# Grafana admin password comes from the vault.
+grafana_admin_password: "{{ vault_grafana_admin_password }}"
+
+# Default to the local webhook sink on mon. Set vault_alert_webhook_url to an
+# external URL to send notifications elsewhere instead.
+alertmanager_webhook_url: >-
+  {{ vault_alert_webhook_url
+     | default('http://127.0.0.1:' ~ monitoring_alert_sink_port ~ '/alerts', true) }}
